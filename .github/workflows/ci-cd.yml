@@ -255,9 +255,6 @@ jobs:
           SAGA_DB_URL: jdbc:postgresql://localhost:5435/saga
           SAGA_DB_USER: saga
           SAGA_DB_PASSWORD: saga
-          AUTH_DB_URL: jdbc:postgresql://localhost:5437/auth
-          AUTH_DB_USER: auth
-          AUTH_DB_PASSWORD: auth
           AUDIT_DB_URL: jdbc:postgresql://localhost:5438/audit
           AUDIT_DB_USER: audit
           AUDIT_DB_PASSWORD: audit
@@ -311,7 +308,7 @@ jobs:
       - name: Generate dummy secrets for local overlay validation
         run: |
           mkdir -p k8s/overlays/local/secrets
-          for secret in vault-token postgres-events postgres-stands postgres-saga postgres-auth postgres-audit postgres-keycloak keycloak-admin grafana-admin; do
+          for secret in vault-token postgres-events postgres-stands postgres-saga postgres-audit postgres-keycloak keycloak-admin grafana-admin; do
             echo "password=dummy" > "k8s/overlays/local/secrets/${secret}.env"
           done
 

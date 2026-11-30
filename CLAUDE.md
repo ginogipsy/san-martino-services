@@ -20,8 +20,11 @@ Il sistema è composto da tre repository locali interconnessi:
 ## 2. Backend a Microservizi (`san-martino-services`)
 
 Monorepo Maven multi-modulo con approccio **API-First** (OpenAPI Generator) e architettura distribuita:
-* `gateway`: Spring Cloud Gateway MVC (routing, circuit breaker Resilience4j, iniezione correlation ID).
-* `auth-service`: Autenticazione e gestione utenti, integrato con Keycloak 26.8.2 e PostgreSQL.
+
+* `gateway`: Spring Cloud Gateway MVC (routing unificato `/v1/**`, circuit breaker Resilience4j incluso `authCb`,
+  iniezione correlation ID).
+* `auth-service`: BFF / Anti-Corruption Layer **100% stateless** API-First (`api/auth-api.yaml` su `/v1/auth` + alias
+  legacy `/api/auth`), integrato con Keycloak 26.8.2 (nessun database locale).
 * `events-service`: Gestione edizioni della festa (`UPCOMING` / `PAST`) e seed storico (PostgreSQL).
 * `stands-service`: Gestione cantine multi-edizione (`stand_event_participations`), menu per anno con continuità storica
   delle recensioni, ricerca intelligente (fuzzy + sinonimi + analytics), moderazione recensioni, preferiti utente,
@@ -46,7 +49,9 @@ docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<serv
 * **Testcontainers:** su Windows è presente una limitazione nota su named pipe Docker Desktop; la validazione definitiva con Testcontainers avviene nei runner Linux di CI.
 * **I sorgenti generati non si toccano:** la fonte di verità dei contratti è `api/*.yaml`. Le classi e interfacce generate in `target/generated-sources/openapi/` sono escluse da git.
 * **Rigenerazione Docs API:** se si modificano file in `api/*.yaml`, rigenerare `docs/api/` con Redocly e Prettier alle versioni esatte specificate in `docs/ci-cd.md`.
-* **Standard di codice Java:** consultare e rispettare sempre [docs/CODING_STANDARDS.md](san-martino-services/docs/CODING_STANDARDS.md).
+* **Standard di codice Java & Migrazione Quarkus:** consultare e rispettare
+  sempre [docs/CODING_STANDARDS.md](san-martino-services/docs/CODING_STANDARDS.md)
+  e [docs/QUARKUS_MIGRATION_GUIDE.md](san-martino-services/docs/QUARKUS_MIGRATION_GUIDE.md).
 
 ---
 
@@ -67,7 +72,10 @@ docker build -t san-martino-user-panel:local .    # Build immagine container NGI
 ```
 
 ### Gotchas Web Panel
-* **URL Relativi:** in `src/environments/environment.ts` gli endpoint sono configurati come percorsi relativi (`/api/auth`, `/v1/stands`). Dietro l'Ingress Traefik del cluster (o in produzione), le chiamate transitano sullo stesso host evitando problemi di CORS o configurazioni per-ambiente nel bundle JS.
+
+* **URL Relativi:** in `src/environments/environment.ts` tutti gli endpoint usano il prefisso unificato `/v1/*`
+  (`/v1/auth`, `/v1/stands`, `/v1/events`, `/v1/sagas`). Dietro l'Ingress Traefik del cluster (o in produzione), le
+  chiamate transitano sullo stesso host evitando problemi di CORS o configurazioni per-ambiente nel bundle JS.
 
 ---
 
@@ -83,7 +91,7 @@ Applicazione mobile nativa per i visitatori dell'evento.
 ./gradlew test                                    # Esecuzione unit test
 ./gradlew connectedAndroidTest                    # Test di strumentazione su device/emulatore
 ./gradlew :app:syncOpenApiSpecs                   # Sincronizza contratti YAML da san-martino-services/api
-./gradlew :app:openApiGenerateEvents :app:openApiGenerateStands # Genera client OpenAPI Android
+./gradlew :app:openApiGenerateEvents :app:openApiGenerateStands :app:openApiGenerateAuth # Genera client OpenAPI Android
 ./gradlew adbReverse                              # Configura port forwarding per emulatore (API 36+)
 ```
 
@@ -99,7 +107,8 @@ Applicazione mobile nativa per i visitatori dell'evento.
 La configurazione Kubernetes risiede in `san-martino-services/k8s/` ed è strutturata in:
 * `k8s/base/`: Namespace `sanmartino` (PSA `restricted`), Deployment e Service per le 7 app, Ingress Traefik.
 * `k8s/components/`:
-  * `infra-local`: 6 PostgreSQL 17-alpine + Kafka KRaft.
+    * `infra-local`: 5 PostgreSQL 17-alpine (`events`, `stands`, `saga`, `audit`, `keycloak`) + Kafka KRaft
+      (`auth-service` è stateless).
   * `keycloak`: Keycloak 26.8.2 con realm export.
   * `vault-dev` / `vault-k8s-auth`: Vault dev con sidecar seed in locale; autenticazione nativa con ServiceAccount token proiettato in cloud.
   * `observability`: Prometheus v3.2 (service discovery su pod), Loki 3.4, Tempo 2.7 (tracing OTLP), Grafana 11.6, Grafana Alloy v1.21 (Deployment, no hostPath).

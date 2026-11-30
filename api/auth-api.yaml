@@ -1,0 +1,313 @@
+openapi: 3.0.3
+info:
+  title: San Martino — Auth API
+  version: 2.1.1
+  description: >
+    Contratto API-First per autenticazione OIDC/JWT, registrazione visitatori,
+    rinnovo token e ricerca utenti (BFF / Anti-Corruption Layer davanti a Keycloak).
+    Esposto su `/v1/auth` tramite API Gateway e pronto per l'implementazione
+    cloud-native su Quarkus 3.40 LTS.
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: https://api.sanmartino.arce.it
+    description: Production / Cloud Ingress
+
+security: [ ]
+
+tags:
+  - name: auth
+    description: Autenticazione, sessioni OIDC/JWT e profili utente
+
+paths:
+  /v1/auth/login:
+    post:
+      tags: [ auth ]
+      operationId: login
+      summary: Autentica un utente tramite username e password e restituisce i token JWT
+      security: [ ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Autenticazione completata con successo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/register:
+    post:
+      tags: [ auth ]
+      operationId: register
+      summary: Registra un nuovo visitatore sul realm IAM ed effettua il login automatico
+      security: [ ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Utente registrato e sessione creata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/auth/refresh:
+    post:
+      tags: [ auth ]
+      operationId: refreshToken
+      summary: Rinnova l'access token tramite refresh token OIDC
+      security: [ ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Token rinnovato con successo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/me:
+    get:
+      tags: [ auth ]
+      operationId: getCurrentUser
+      summary: Restituisce il profilo sintetico dell'utente autenticato estratto dai claim JWT
+      security:
+        - bearerAuth: [ ]
+      responses:
+        '200':
+          description: Profilo utente autenticato
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/logout:
+    post:
+      tags: [ auth ]
+      operationId: logoutCurrentUser
+      summary: Invalida tutte le sessioni attive dell'utente autenticato sul provider OIDC
+      security:
+        - bearerAuth: [ ]
+      responses:
+        '204':
+          description: Sessioni invalidate con successo
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/users/lookup:
+    get:
+      tags: [ auth ]
+      operationId: lookupUsers
+      summary: Ricerca sintetica utenti registrati (per associazione staff cantina e gestori)
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: search
+          in: query
+          required: false
+          description: Filtro testuale su username, nome, cognome o email
+          schema:
+            type: string
+            default: ''
+        - name: limit
+          in: query
+          required: false
+          description: Numero massimo di risultati restituiti (1..50)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Lista utenti trovati (senza esporre la rappresentazione interna IAM)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserLookupItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    BadRequest:
+      description: Dati di richiesta non validi
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Credenziali non valide o token mancante/scaduto
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Username o indirizzo email già registrati
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    LoginRequest:
+      type: object
+      required: [ username, password ]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 150
+          example: francesco-grossi
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 200
+
+    RegisterRequest:
+      type: object
+      required: [ username, email, password ]
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: mario-rossi
+        email:
+          type: string
+          format: email
+          maxLength: 200
+          example: mario.rossi@example.com
+        password:
+          type: string
+          format: password
+          minLength: 6
+          maxLength: 200
+        confirmPassword:
+          type: string
+          format: password
+          maxLength: 200
+        firstName:
+          type: string
+          maxLength: 100
+          example: Mario
+        lastName:
+          type: string
+          maxLength: 100
+          example: Rossi
+
+    RefreshTokenRequest:
+      type: object
+      required: [ refreshToken ]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+
+    TokenResponse:
+      type: object
+      required: [ access_token, token_type ]
+      properties:
+        access_token:
+          type: string
+          description: JWT OIDC firmato dal realm Keycloak
+        refresh_token:
+          type: string
+          description: Refresh token OIDC per rinnovo sessione
+        expires_in:
+          type: integer
+          format: int64
+          example: 300
+        token_type:
+          type: string
+          example: Bearer
+
+    UserProfile:
+      type: object
+      required: [ userId, username, email, displayName ]
+      properties:
+        userId:
+          type: string
+          description: Subject univoco dell'utente sul provider OIDC
+        username:
+          type: string
+        email:
+          type: string
+        displayName:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+
+    UserLookupItem:
+      type: object
+      required: [ username, email, displayName ]
+      properties:
+        username:
+          type: string
+        email:
+          type: string
+        displayName:
+          type: string
+
+    Problem:
+      type: object
+      description: RFC 7807 Problem Details (retrocompatibile anche con il campo `message` per i client legacy)
+      required: [ title, status ]
+      properties:
+        type:
+          type: string
+          format: uri
+          default: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        message:
+          type: string
+          description: Alias leggibile da UI per `detail`
+        instance:
+          type: string
+          format: uri

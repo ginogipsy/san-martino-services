@@ -19,7 +19,7 @@ Monorepo Maven multi-modulo per il backend dell'ecosistema **"Le Cantine di San 
 
 ```
 gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
-  ├─→ auth-service          (PostgreSQL + Keycloak 26 — login, registrazione, ruoli)
+  ├─→ auth-service          (100% Stateless BFF / ACL davanti a Keycloak 26 — OIDC/JWT su /v1/auth)
   ├─→ events-service        (PostgreSQL — edizioni della festa UPCOMING / PAST)
   ├─→ stands-service        (PostgreSQL — cantine multi-edizione, menu, ricerca fuzzy,
   │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT)
@@ -37,8 +37,10 @@ distribuito OpenTelemetry e business audit logging dichiarativo (`@Auditable`).
 ## Stato dei Moduli
 
 - ✅ `common-observability` — libreria AOP di logging, correlation ID, tracing OTLP e `@Auditable`
-- ✅ `gateway` — routing centralizzato, circuit breaker/timeout Resilience4j, fallback e public config da Vault
-- ✅ `auth-service` — autenticazione, registrazione utenti, sincronizzazione ruoli Keycloak e profili
+- ✅ `gateway` — routing centralizzato (`/v1/**`), circuit breaker/timeout Resilience4j, fallback e public config da
+  Vault
+- ✅ `auth-service` — BFF / Anti-Corruption Layer **stateless** API-First (`api/auth-api.yaml` su `/v1/auth`), OIDC/JWT
+  con Keycloak 26 e risposta errori RFC 7807 (pronto per migrazione Step 2 a Quarkus 3.40 LTS)
 - ✅ `events-service` — CRUD edizioni della festa (`2014`–`2026`) con stato dinamico `UPCOMING` / `PAST`
 - ✅ `stands-service` — cantine multi-evento (`stand_event_participations`), menu per edizione e continuità storica delle
   recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione recensioni, preferiti, gestione staff e
@@ -105,6 +107,7 @@ docker build --build-arg SERVICE=stands-service -t ghcr.io/ginogipsy/sanmartino/
 
 | Documento                                                            | Contenuto                                                                                                 |
 |----------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
+| [docs/QUARKUS_MIGRATION_GUIDE.md](docs/QUARKUS_MIGRATION_GUIDE.md)   | **ADR & Guida Architetturale: Migrazione Cloud-Native da Spring Boot 4 a Quarkus 3.40 LTS**               |
 | [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)                       | **Guida ai Rilasci e Versionamento (Smart Versioning)**                                                   |
 | [docs/ci-cd.md](docs/ci-cd.md)                                       | Pipeline GitHub Actions, cache monorepo, SpotBugs/PMD, publishing GHCR e docs OpenAPI                     |
 | [docs/observability.md](docs/observability.md)                       | Aspect AOP di logging, correlation ID, tracing OpenTelemetry/Tempo e stack Grafana                        |
@@ -144,6 +147,7 @@ san-martino-services/
 ├── config/spotbugs-exclude.xml    Filtri di esclusione per analisi statica SpotBugs
 ├── api/                           Contratti OpenAPI 3 (fonte di verità API-first)
 │   ├── audit-api.yaml
+│   ├── auth-api.yaml
 │   ├── events-api.yaml
 │   ├── sagas-api.yaml
 │   └── stands-api.yaml
@@ -160,7 +164,7 @@ san-martino-services/
 ├── iot/esp32-stand-keypad/        Firmware Arduino/ESP32 e documentazione hardware pulsantiera
 ├── common-observability/          Libreria condivisa (logging AOP, correlation ID, tracing, audit)
 ├── gateway/                       API Gateway MVC + Resilience4j
-├── auth-service/                  Autenticazione, utenti e integrazione Keycloak
+├── auth-service/                  BFF / Anti-Corruption Layer stateless OIDC/JWT verso Keycloak
 ├── events-service/                Gestione edizioni della festa
 ├── stands-service/                Cantine multi-evento, menu, ricerca, recensioni, ordini & pulsantiera
 ├── saga-orchestrator/             Orchestrazione saghe distribuite + Kafka producer

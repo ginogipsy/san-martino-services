@@ -19,9 +19,6 @@ set -eu
 vault kv put secret/auth-service \
     spring.security.oauth2.resourceserver.jwt.issuer-uri=http://keycloak:8080/realms/san-martino \
     spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://keycloak:8080/realms/san-martino/protocol/openid-connect/certs \
-    spring.datasource.url=jdbc:postgresql://postgres-auth:5432/auth \
-    spring.datasource.username=auth \
-    spring.datasource.password="$AUTH_DB_PASSWORD" \
     keycloak.server-url=http://keycloak:8080 \
     keycloak.realm=san-martino \
     keycloak.client-id=admin-cli-wrapper \

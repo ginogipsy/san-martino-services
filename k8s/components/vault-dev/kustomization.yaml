@@ -6,7 +6,7 @@
 # Secret richiesti, che fornisce l'overlay (mai committati):
 #   vault-token        → chiave `token`: root token del Vault dev, e token dei
 #                        servizi finché usano l'auth TOKEN
-#   postgres-events, postgres-stands, postgres-saga, postgres-auth
+#   postgres-events, postgres-stands, postgres-saga, postgres-audit
 #                      → chiave `password` (gli stessi di infra-local)
 #   keycloak-client    → chiave `secret`, FACOLTATIVO (client del realm pubblico)
 #

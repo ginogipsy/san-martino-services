@@ -129,11 +129,6 @@ spec:
                   name: vault-token
                   key: token
             # Gli stessi Secret dei Postgres (infra-local).
-            - name: AUTH_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-auth
-                  key: password
             - name: EVENTS_DB_PASSWORD
               valueFrom:
                 secretKeyRef:

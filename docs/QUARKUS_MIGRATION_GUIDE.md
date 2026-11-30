@@ -1,0 +1,132 @@
+# Architettura & Guida Didattica: Migrazione da Spring Boot 4 a Quarkus 3.40 LTS
+
+Questo documento costituisce l'**Architecture Decision Record (ADR)** e la guida architetturale viva della migrazione
+dell'ecosistema **"Le Cantine di San Martino"** da **Spring Boot 4.0.6** a **Quarkus 3.40 LTS** su **Java 25 LTS**.
+
+---
+
+## 1. Perché le aziende migrano da Spring Boot a Quarkus? (Visione Business & FinOps)
+
+Quando un'azienda pianifica un porting Spring Boot -> Quarkus per il Cloud / Kubernetes, la motivazione **non è quasi
+mai sintattica**, ma **economica e operativa (FinOps & Cloud-Native)**:
+
+| Dimensione                         | Spring Boot (Modello Tradizionale Runtime)                                                                                                                       | Quarkus 3.40 LTS (Modello Build-Time)                                                                                                                                                                          | Impatto di Business                                                                                                           |
+|------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| **Fase di lavoro pesante**         | **A Runtime** (all'avvio del container): scansione classpath, reflection estensiva, generazione dinamica proxy CGLIB/JDK, parsing configurazioni e metadati JPA. | **A Build-Time** (`mvn package`): l'analisi CDI (`ArC`), il wiring delle rotte HTTP, l'enhancement bytecode di Hibernate e la lettura delle annotazioni avvengono durante la compilazione.                     | Startup 3x–10x più rapido su JVM standard; fino a 50x–100x in Native Image (GraalVM / Mandrel).                               |
+| **Impronta RAM (RSS)**             | Più alta (metadati di reflection, classloader e proxy tenuti in memoria per tutta la vita del pod).                                                              | Ridotta del **35%–50% su JVM** (e fino all'80% in Native), perché le classi di bootstrap non finiscono nemmeno nel runtime.                                                                                    | **Taglio diretto della bolletta Cloud (AWS EKS / GCP GKE / Azure AKS)**: a parità di nodi K8s girano quasi il doppio dei pod. |
+| **Autoscaling (HPA / Serverless)** | Cold-start di alcuni secondi: richiede repliche minime sempre accese (*warm*).                                                                                   | Cold-start sub-secondo: ideale per **Horizontal Pod Autoscaler (HPA)** aggressivo durante i picchi della festa (es. sabato sera alle 20:30 alle cantine) e *scale-to-zero* fuori stagione.                     | Elasticità reale sui picchi di traffico cittadino senza pagare capacità inutilizzata.                                         |
+| **Motore I/O sottostante**         | Servlet bloccante Tomcat (o Netty separato su WebFlux, con due stack incompatibili).                                                                             | **Eclipse Vert.x / Netty unificato**: un unico motore event-loop non-blocking che supporta insieme codice imperativo (su worker thread o **Java 25 Virtual Threads `@RunOnVirtualThread`**) e codice reattivo. | Un solo stack HTTP/Messaging ad altissimo throughput.                                                                         |
+
+### Svantaggi e Rischi da conoscere (Domanda classica da colloquio!)
+
+Un buon Architect non vende mai una tecnologia come "zero difetti". Ecco i **contro reali di Quarkus** rispetto a
+Spring:
+
+1. **Ecosistema di librerie terze:** Qualsiasi libreria Java che usa *reflection* pesante a runtime funziona subito su
+   JVM Quarkus, ma se si compila in **GraalVM Native** richiede un'estensione Quarkus dedicata o configurazione manuale
+   di `reflect-config.json` (oltre a build native lunghe 3–6 minuti in CI). *Scelta pragmatica enterprise:* usare
+   **Quarkus in modalità JVM su Java 25 LTS** (dove si ottiene già il 70% dei benefici build-time senza i costi di
+   compilazione nativa) riservando il *Native* solo a workload serverless/edge.
+2. **Curva di apprendimento CDI vs Spring IoC:** In Jakarta CDI (`ArC`) gli scope sono più rigorosi
+   (`@ApplicationScoped` usa client proxy e richiede costruttore no-arg package-private oltre a quello `@Inject`, mentre
+   `@Singleton` no), e non esiste la "magia runtime" di `@ConditionalOnBean` arbitrario a caldo: le decisioni
+   architetturali sono più esplicite.
+3. **Maturità di alcuni moduli di nicchia:** Spring Cloud / Spring Batch / Spring Integration hanno 15+ anni di
+   connettori enterprise già pronti; su Quarkus per integrazioni complesse ci si appoggia ad **Apache Camel Quarkus** o
+   alle specifiche **Jakarta EE 10 / MicroProfile**.
+
+---
+
+## 2. Mappa delle Equivalenze: Spring Boot 4 vs Quarkus 3.40 LTS
+
+| Funzionalità in San Martino      | Stack attuale (Spring Boot 4)                                        | Stack Target (Quarkus 3.40 LTS)                                                                                               | Standard di Riferimento             |
+|----------------------------------|----------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|-------------------------------------|
+| **Dependency Injection**         | `@Service`, `@Component`, `@Configuration`, `@Bean`                  | `@ApplicationScoped`, `@Singleton`, `@Produces`, `@Inject` (`quarkus-arc`)                                                    | **Jakarta CDI 4.1**                 |
+| **REST Controller & JSON**       | `@RestController`, `@GetMapping`, Jackson                            | `@Path`, `@GET`/`@POST`, `quarkus-rest-jackson` (RESTEasy Reactive)                                                           | **Jakarta REST (JAX-RS 3.1)**       |
+| **Validazione DTO**              | `spring-boot-starter-validation`                                     | `quarkus-hibernate-validator` (`@Valid`, `@NotBlank`)                                                                         | **Jakarta Validation 3.0**          |
+| **Configurazione**               | `@Value`, `@ConfigurationProperties` (`application.yaml`)            | `@ConfigProperty`, `@ConfigMapping` (`quarkus-config-yaml`)                                                                   | **MicroProfile Config**             |
+| **Segreti Runtime**              | `spring-cloud-starter-vault-config`                                  | `quarkus-vault` (KV v1/v2 + Kubernetes Auth nativo)                                                                           | Quarkiverse Vault                   |
+| **Sicurezza JWT / OIDC**         | `spring-boot-starter-oauth2-resource-server` + `SecurityFilterChain` | `quarkus-oidc` / `quarkus-smallrye-jwt` + `@RolesAllowed` / `@Authenticated`                                                  | **Jakarta Security / MP JWT**       |
+| **Client HTTP**                  | `RestTemplate` / `RestClient`                                        | `@RegisterRestClient` (`quarkus-rest-client-jackson`)                                                                         | **MicroProfile REST Client**        |
+| **Database & Migrazioni**        | Spring Data JPA + Flyway                                             | `quarkus-hibernate-orm-panache` + `quarkus-jdbc-postgresql` + `quarkus-flyway`                                                | **Jakarta Persistence 3.1**         |
+| **Kafka Messaging**              | `spring-kafka` (`@KafkaListener`, `KafkaTemplate`)                   | `quarkus-messaging-kafka` (`@Incoming`, `@Outgoing`, `Emitter`)                                                               | **MicroProfile Reactive Messaging** |
+| **Resilienza / Circuit Breaker** | Resilience4j                                                         | `quarkus-smallrye-fault-tolerance` (`@CircuitBreaker`, `@Timeout`, `@Fallback`, `@Retry`)                                     | **MicroProfile Fault Tolerance**    |
+| **Health, Metriche, Tracing**    | Spring Boot Actuator + Micrometer + OTel                             | `quarkus-smallrye-health` (`/q/health/*`) + `quarkus-micrometer-registry-prometheus` (`/q/metrics`) + `quarkus-opentelemetry` | **MP Health + OTel + Prometheus**   |
+
+---
+
+## 3. Strategia di Migrazione Scelta: *Strangler Fig* + *Contract-First Anti-Corruption*
+
+Per migrare un sistema in produzione senza bloccare il business né rompere App Android e Web Panel, **non si fa mai una
+riscrittura "Big Bang" al buio**. Applichiamo due pattern fondamentali:
+
+### A. Pattern *Strangler Fig* (Migrazione Incrementale per Microservizio)
+
+1. L'**Ingress Kubernetes** e l'**API Gateway** fungono da facciata stabile verso i client esterni (`sanmartinoapp` e
+   `san-martino-user-panel`).
+2. Ogni microservizio possiede il proprio database isolato (*Database-per-Service*) e comunica via HTTP/OpenAPI o eventi
+   Kafka JSON: **un microservizio Quarkus e un microservizio Spring Boot possono convivere nello stesso cluster e nello
+   stesso monorepo Maven** senza nemmeno sapere in quale framework è scritto il vicino!
+3. Migriamo un servizio alla volta verificando a ogni step che tutti i test e i contratti restino verdi.
+
+### B. Pattern *API-First & URL Versioning* (`/v1/...`)
+
+Analizzando il sistema prima della migrazione, sono emersi **tre debiti tecnici su `auth-service`** che avrebbero
+ostacolato il porting a Quarkus e il cloud:
+
+1. **Incoerenza dei path HTTP:** Tutti i microservizi business espongono `/v1/events`, `/v1/stands`, `/v1/sagas`,
+   `/v1/audit-logs`, mentre `auth-service` esponeva `/api/auth` (costringendo l'Ingress K8s e il Gateway ad avere regole
+   speciali fuori dallo standard `/v1/**`) più tre controller legacy non usati dai client (`/api/users`,
+   `/api/admin/users`, `/api/users/check-plan`) che esponevano direttamente
+   `org.keycloak.representations.idm.UserRepresentation` nella risposta JSON (accoppiamento stretto al vendor IAM!).
+2. **Assenza di Contratto OpenAPI (`api/auth-api.yaml`):** A differenza di `events`, `stands`, `sagas` e `audit`,
+   `auth-service` non era API-First e restituiva `ResponseEntity<?>` / `Map.of("message", ...)` invece dello standard
+   **RFC 7807 Problem Details** (`application/problem+json`).
+3. **Database inutilizzato su `auth-service`:** `auth-service` apriva un pool JDBC verso un PostgreSQL dedicato (`5437`)
+   con `V1__init.sql` vuoto, senza alcuna entità JPA (tutta l'identità vive su Keycloak!). In ottica Cloud/Quarkus,
+   eliminare una dipendenza stateful inutile rende `auth-service` **100% stateless**, istantaneo nello startup e
+   scalabile orizzontalmente a costo zero.
+
+---
+
+## 4. Chiarimento Architetturale sul *Saga Pattern* in Quarkus
+
+> **Domanda frequente:** *"Ho letto che in Quarkus non si usa il Saga Pattern: è vero?"*
+
+**Risposta da Architect: Falso — è un equivoco molto diffuso online tra due concetti diversi!**
+
+1. **Cosa NON si usa nei microservizi Cloud-Native (né in Quarkus né in Spring moderno):**
+    - Non si usano le **transazioni distribuite sincrone 2PC/XA (`JTA` multi-risorsa bloccante)** tra microservizi
+      diversi via rete, perché bloccano i lock sul DB e violano il teorema CAP / l'autonomia dei servizi.
+2. **Cosa SI USA invece in Quarkus per le transazioni di business multi-servizio:**
+    - **Il Saga Pattern è esattamente la soluzione raccomandata anche nell'ecosistema Quarkus / Red Hat!** Esistono tre
+      modi idiomatici in Quarkus:
+        1. **Saga Orchestrata (come il nostro `saga-orchestrator`):** Un servizio coordina i passi invocando gli altri
+           servizi (via REST Client dichiarativo `@RegisterRestClient` o comandi Kafka) ed esegue azioni compensative
+           esplicite in caso di errore, salvando lo stato della saga su PostgreSQL.
+        2. **MicroProfile LRA (*Long Running Actions* — `quarkus-narayana-lra`):** Quarkus possiede addirittura
+           un'estensione ufficiale Red Hat Narayana che standardizza le Saghe HTTP tramite annotazioni `@LRA`,
+           `@Compensate` e `@Complete`! (Spesso non la si adotta solo perché richiede di deployare un *LRA Coordinator*
+           dedicato in più nel cluster).
+        3. **Saga Coreografata + *Transactional Outbox Pattern* (`quarkus-messaging-kafka` / Debezium):** Invece di fare
+           `db.save()` e `kafka.send()` separati (rischio di *dual-write* se il pod muore a metà), il servizio scrive
+           l'evento in una tabella `outbox_events` nella stessa transazione SQL e lo pubblica su Kafka in modo garantito
+           (*At-Least-Once*) con consumatori idempotenti.
+
+Quando migreremo `saga-orchestrator` nello Step dedicato, manterremo il flusso di business dell'orchestratore
+migliorandolo con **REST Client tipizzati MicroProfile + Fault Tolerance + Outbox/Idempotency**, così avrai entrambi gli
+argomenti pronti per il colloquio.
+
+---
+
+## 5. Piano Operativo Step-by-Step del Porting
+
+| Step       | Modulo / Obiettivo                                                                                                 | Concetti Quarkus & Cloud Imparati                                                                                                                                                                                                                                                                                               | Stato               |
+|------------|--------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------|
+| **Step 1** | **Contratto API-First `api/auth-api.yaml` (`/v1/auth`), Statelessness & Adattamento Client (`#67`, `#65`, `#66`)** | Uniformazione API Gateway `/v1/**` + Circuit Breaker `authCb`, rimozione DB `postgres-auth` inutilizzato, rimozione leak DTO Keycloak e Lombok, RFC 7807 Problem Details, backward-compatibility zero-downtime (`/api/auth` + `/v1/auth`), generazione client OpenAPI Android + Web Panel (con protezione da *proactive auth*). | ✅ **Completato**   |
+| **Step 2** | **Primo Microservizio su Quarkus 3.40 LTS: `auth-service`**                                                        | Sostituzione interna di Spring Boot con **Quarkus 3.40.1.2 LTS** (contratto `/v1/auth` invariato!), `quarkus-rest-jackson`, CDI `@ApplicationScoped`, `@ConfigMapping`, `quarkus-oidc` / `quarkus-smallrye-jwt`, `quarkus-vault`, `@RegisterRestClient` verso Keycloak OIDC Token Endpoint, `@QuarkusTest`.                     | ⏭️ **Prossimo Step** |
+| **Step 3** | **Libreria Condivisa & Osservabilità Quarkus (`common-observability-quarkus` / Interceptors CDI)**                 | Trasformazione degli `@Aspect` Spring AOP (`@Logged`, `@Auditable`) in **Jakarta CDI `@InterceptorBinding`** build-time (zero reflection!), filtri JAX-RS `ContainerRequestFilter` per `X-Correlation-Id`, OpenTelemetry + Prometheus `/q/metrics` + Health `/q/health`.                                                        | ⏳ Pianificato      |
+| **Step 4** | **Microservizio CRUD Stateful API-First: `events-service` -> Quarkus**                                             | **Hibernate ORM with Panache** (*Repository Pattern* vs *Active Record*), Flyway, **Java 25 Virtual Threads (`@RunOnVirtualThread`)**, Quarkus Dev Services / Testcontainers.                                                                                                                                                   | ⏳ Pianificato      |
+| **Step 5** | **Microservizio Event-Driven Kafka: `audit-service` & `notifications-service` -> Quarkus**                         | **SmallRye Reactive Messaging (`@Incoming`)**, deserializzazione JSON tipizzata, gestione dead-letter-queue (DLQ) e commit offset su Kafka.                                                                                                                                                                                     | ⏳ Pianificato      |
+| **Step 6** | **Core Domain Complesso: `stands-service` -> Quarkus**                                                             | Query JPA/Panache complesse, transazioni concorrenti (`StandKeypadService`), sicurezza granulare `@RolesAllowed` + `JsonWebToken` claims.                                                                                                                                                                                       | ⏳ Pianificato      |
+| **Step 7** | **Saghe Distribuite & Resilienza: `saga-orchestrator` + API Gateway / K8s Cloud Tuning**                           | `@RegisterRestClient`, **SmallRye Fault Tolerance** (`@Timeout`, `@Retry`, `@CircuitBreaker`, `@Fallback`), *Transactional Outbox*, tuning `Dockerfile` Quarkus fast-jar & probe K8s `/q/health/live` e `/q/health/ready`.                                                                                                      | ⏳ Pianificato      |

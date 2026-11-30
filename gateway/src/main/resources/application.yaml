@@ -23,7 +23,15 @@ spring:
             - id: auth
               uri: ${AUTH_URI:http://localhost:8085}
               predicates:
+                - Path=/v1/auth/**
+              filters:
+                - CircuitBreaker=authCb,forward:/fallback/auth
+            - id: auth-legacy
+              uri: ${AUTH_URI:http://localhost:8085}
+              predicates:
                 - Path=/api/auth/**
+              filters:
+                - CircuitBreaker=authCb,forward:/fallback/auth
             - id: sagas
               uri: ${SAGA_URI} # Verrà da Vault o variabile d'ambiente
               predicates:
@@ -97,6 +105,11 @@ resilience4j:
         failureRateThreshold: 50
         waitDurationInOpenState: 10s
         permittedNumberOfCallsInHalfOpenState: 3
+      authCb:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
   timelimiter:
     instances:
       eventsCb:
@@ -104,6 +117,8 @@ resilience4j:
       standsCb:
         timeoutDuration: 5s
       auditCb:
+        timeoutDuration: 5s
+      authCb:
         timeoutDuration: 5s
       # Una saga non è una singola query: create-event-with-stands fa tre passi
       # sincroni (events-service, stands-service, persistenza locale) e ognuno può

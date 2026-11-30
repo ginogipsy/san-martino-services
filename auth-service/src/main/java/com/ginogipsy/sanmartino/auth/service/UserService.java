@@ -1,77 +1,75 @@
 package com.ginogipsy.sanmartino.auth.service;
 
-
+import com.ginogipsy.sanmartino.auth.api.generated.model.UserLookupItem;
+import com.ginogipsy.sanmartino.auth.exception.UserConflictException;
 import jakarta.ws.rs.core.Response;
-import lombok.RequiredArgsConstructor;
 import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
-import org.keycloak.admin.client.resource.UserResource;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 
+/**
+ * Anti-Corruption Layer per la registrazione visitatori e la ricerca utenti su Keycloak.
+ *
+ * <p>Isola completamente {@link UserRepresentation} all'interno del boundary del servizio: verso
+ * l'esterno vengono esposti esclusivamente DTO contrattualizzati in OpenAPI ({@link UserLookupItem}).
+ */
 @Service
-@RequiredArgsConstructor
 public class UserService {
 
+    private static final Logger log = LoggerFactory.getLogger(UserService.class);
+
     private final Keycloak keycloak;
-    @Value("${keycloak.realm}")
-    private String realm;
-    public void updateUserAttribute(String userId, String attributeKey, String attributeValue) {
-        UserResource userResource = keycloak.realm(realm).users().get(userId);
-        UserRepresentation user = userResource.toRepresentation();
+    private final String realm;
 
-        // Gestione della mappa degli attributi
-        if (user.getAttributes() == null) {
-            user.setAttributes(new HashMap<>());
+    public UserService(
+            Keycloak keycloak,
+            @Value("${keycloak.realm}") String realm
+    ) {
+        this.keycloak = keycloak;
+        this.realm = realm;
+    }
+
+    private static UserLookupItem toLookupItem(UserRepresentation u) {
+        String first = u.getFirstName() != null ? u.getFirstName().trim() : "";
+        String last = u.getLastName() != null ? u.getLastName().trim() : "";
+        String fullName = (first + " " + last).trim();
+        String email = u.getEmail() != null ? u.getEmail() : "";
+        String displayName = !fullName.isEmpty() ? fullName : u.getUsername();
+        return new UserLookupItem(u.getUsername(), email, displayName);
+    }
+
+    private static CredentialRepresentation createPasswordCredentials(String password) {
+        CredentialRepresentation credentials = new CredentialRepresentation();
+        credentials.setTemporary(false);
+        credentials.setType(CredentialRepresentation.PASSWORD);
+        credentials.setValue(password);
+        return credentials;
+    }
+
+    public List<UserLookupItem> lookupUsers(String search, int maxResults) {
+        int safeLimit = Math.clamp(maxResults, 1, 50);
+        String query = (search == null || search.isBlank()) ? null : search.trim();
+        try {
+            return keycloak.realm(realm)
+                    .users()
+                    .search(query, 0, safeLimit)
+                    .stream()
+                    .filter(u -> u.getUsername() != null && !u.getUsername().startsWith("service-account-"))
+                    .map(UserService::toLookupItem)
+                    .toList();
+        } catch (Exception ex) {
+            log.warn("Impossibile interrogare Keycloak per lookup utenti (query='{}'): {}", query, ex.getMessage());
+            return List.of();
         }
-
-        user.getAttributes().put(attributeKey, Collections.singletonList(attributeValue));
-
-        // Aggiorna l'utente su Keycloak
-        userResource.update(user);
-    }
-    public List<UserRepresentation> getAllUsers(String search, int firstResult, int maxResults) {
-        // search può essere null, firstResult è l'offset (es. 0), maxResults è il limite (es. 10)
-        return keycloak.realm(realm)
-                .users()
-                .search(search, firstResult, maxResults);
-    }
-    public void assignRoleToUser(String userId, String roleName) {
-        // 1. Recupera la rappresentazione del ruolo dal Realm
-        RoleRepresentation role = keycloak.realm(realm)
-                .roles()
-                .get(roleName)
-                .toRepresentation();
-
-        // 2. Assegna il ruolo all'utente specifico
-        keycloak.realm(realm)
-                .users()
-                .get(userId)
-                .roles()
-                .realmLevel() // Usiamo ruoli a livello di Realm
-                .add(List.of(role));
-    }
-    public void createUser(String username, String email) {
-        UserRepresentation user = new UserRepresentation();
-        user.setEnabled(true);
-        user.setUsername(username);
-        user.setEmail(email);
-
-        Response response = keycloak.realm(realm).users().create(user);
-        if (response.getStatus() != 201) {
-            throw new RuntimeException("Errore creazione utente su Keycloak");
-        }
-    }
-
-    public void registerUser(String username, String email, String password) {
-        registerUser(username, email, password, null, null);
     }
 
     public void registerUser(
@@ -91,9 +89,8 @@ public class UserService {
             throw new IllegalArgumentException("La password deve contenere almeno 6 caratteri");
         }
 
-        // 1. Configura i dati base dell'utente (attivo subito per il login da app mobile)
-        UserRepresentation user = new UserRepresentation();
         String cleanUsername = username.trim();
+        UserRepresentation user = new UserRepresentation();
         user.setEnabled(true);
         user.setUsername(cleanUsername);
         user.setEmail(email.trim());
@@ -101,36 +98,41 @@ public class UserService {
         user.setFirstName(firstName != null && !firstName.isBlank() ? firstName.trim() : cleanUsername);
         user.setLastName(lastName != null && !lastName.isBlank() ? lastName.trim() : cleanUsername);
         user.setRequiredActions(Collections.emptyList());
-
-        // 2. Imposta la password non temporanea
         user.setCredentials(List.of(createPasswordCredentials(password)));
 
-        // 3. Chiamata a Keycloak
-        Response response = keycloak.realm(realm).users().create(user);
-
-        if (response.getStatus() == 201) {
-            String userId = CreatedResponseUtil.getCreatedId(response);
-            try {
-                assignRoleToUser(userId, "USER");
-            } catch (Exception _) {
-                // Il ruolo USER potrebbe non essere preconfigurato sul realm locale
+        try (Response response = keycloak.realm(realm).users().create(user)) {
+            int status = response.getStatus();
+            if (status == 201) {
+                String userId = CreatedResponseUtil.getCreatedId(response);
+                assignDefaultUserRoleBestEffort(userId);
+            } else if (status == 409) {
+                throw new UserConflictException("Username o email già registrati");
+            } else if (status == 400) {
+                throw new IllegalArgumentException("Dati di registrazione non validi: controlla email e password");
+            } else if (status == 401 || status == 403) {
+                throw new IllegalStateException(
+                        "Servizio di registrazione temporaneamente non autorizzato (permessi Keycloak mancanti)");
+            } else {
+                throw new IllegalStateException(
+                        "Impossibile completare la registrazione in questo momento. Riprova più tardi.");
             }
-        } else if (response.getStatus() == 409) {
-            throw new IllegalArgumentException("Username o email già registrati");
-        } else if (response.getStatus() == 400) {
-            throw new IllegalArgumentException("Dati di registrazione non validi: controlla email e password");
-        } else if (response.getStatus() == 401 || response.getStatus() == 403) {
-            throw new RuntimeException("Servizio di registrazione temporaneamente non autorizzato (permessi Keycloak mancanti)");
-        } else {
-            throw new RuntimeException("Impossibile completare la registrazione in questo momento. Riprova più tardi.");
         }
     }
 
-    private CredentialRepresentation createPasswordCredentials(final String password) {
-        CredentialRepresentation passwordCredentials = new CredentialRepresentation();
-        passwordCredentials.setTemporary(false); // Se true, forza il cambio password al primo login
-        passwordCredentials.setType(CredentialRepresentation.PASSWORD);
-        passwordCredentials.setValue(password);
-        return passwordCredentials;
+    private void assignDefaultUserRoleBestEffort(String userId) {
+        try {
+            RoleRepresentation role = keycloak.realm(realm)
+                    .roles()
+                    .get("USER")
+                    .toRepresentation();
+            keycloak.realm(realm)
+                    .users()
+                    .get(userId)
+                    .roles()
+                    .realmLevel()
+                    .add(List.of(role));
+        } catch (Exception ex) {
+            log.debug("Ruolo predefinito USER non assegnato su realm '{}': {}", realm, ex.getMessage());
+        }
     }
 }

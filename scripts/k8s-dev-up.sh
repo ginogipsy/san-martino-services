@@ -43,7 +43,7 @@ SERVICES=(gateway auth-service events-service stands-service saga-orchestrator n
 # risponde, e il backoff di Kubernetes (10 s, 20 s, 40 s…) allunga l'avvio di
 # minuti. Ogni fase aspetta che la precedente sia pronta.
 DATA=(statefulset/postgres-events statefulset/postgres-stands statefulset/postgres-saga
-      statefulset/postgres-auth statefulset/postgres-audit statefulset/postgres-keycloak statefulset/kafka
+      statefulset/postgres-audit statefulset/postgres-keycloak statefulset/kafka
       deployment/vault)
 
 SKIP_BUILD=false
@@ -101,7 +101,7 @@ secret() {
     info "$(basename "$file"): generato"
 }
 secret vault-token "token=$(random)"
-for db in events stands saga auth audit keycloak; do
+for db in events stands saga audit keycloak; do
     secret "postgres-$db" "password=$(random)"
 done
 secret keycloak-admin username=admin "password=$(random)"

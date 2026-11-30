@@ -20,7 +20,7 @@ spec:
   rules:
     - http:
         paths:
-          # Route del gateway (gateway/src/main/resources/application.yaml).
+          # Route unificata del gateway (/v1/events, /v1/stands, /v1/auth, /v1/sagas, /v1/audit-logs).
           - path: /v1
             pathType: Prefix
             backend:
@@ -28,6 +28,7 @@ spec:
                 name: gateway
                 port:
                   name: http
+          # Alias legacy Strangler Fig per eventuali client mobile pre-v2.2 (rimozione prevista in v3.0.0).
           - path: /api/auth
             pathType: Prefix
             backend:

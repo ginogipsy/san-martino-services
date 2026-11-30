@@ -66,8 +66,6 @@ secretGenerator:
     envs: [secrets/postgres-stands.env]
   - name: postgres-saga
     envs: [secrets/postgres-saga.env]
-  - name: postgres-auth
-    envs: [secrets/postgres-auth.env]
   - name: postgres-audit
     envs: [secrets/postgres-audit.env]
   - name: postgres-keycloak

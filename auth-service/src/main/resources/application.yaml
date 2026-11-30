@@ -7,52 +7,30 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          # URL del tuo realm per validare i token in ingresso
-          issuer-uri: ${KEYCLOAK_ISSUER_URI} # Verrà da Vault o variabile d'ambiente
-          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI} # Verrà da Vault o variabile d'ambiente
-  datasource:
-    # La URL del database, configurabile via variabile d'ambiente o con un default coerente con docker-compose
-    url: ${AUTH_DB_URL} # Verrà da Vault o variabile d'ambiente
-    # username e password verranno letti da Vault
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
-    baseline-on-migrate: true
+          # URL del realm OIDC per validare i token JWT in ingresso
+          issuer-uri: ${KEYCLOAK_ISSUER_URI}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI}
   cloud:
     vault:
-      host: localhost # CAMBIATO DA 'vault' A 'localhost' per esecuzione locale
+      host: localhost
       port: 8200
       scheme: http
       authentication: TOKEN
-      token: my-root-token # ATTENZIONE: Non hardcodare in produzione! Usare variabili d'ambiente o altri metodi sicuri.
+      token: my-root-token # Sola configurazione di fallback sviluppo locale (sovrascritta in K8s/Cloud)
       kv:
         enabled: true
         backend: secret
         default-context: auth-service
 
-# Parametri personalizzati per l'Admin Client
+# Parametri Admin Client / OIDC Token Endpoint (Anti-Corruption Layer verso Keycloak)
 keycloak:
-  server-url: ${KEYCLOAK_SERVER_URL} # Ora il valore di default verrà da Vault o da una variabile d'ambiente
+  server-url: ${KEYCLOAK_SERVER_URL}
   realm: ${KEYCLOAK_REALM}
   client-id: ${KEYCLOAK_CLIENT_ID}
   client-secret: ${KEYCLOAK_CLIENT_SECRET}
 
 server:
   port: ${AUTH_PORT:8085}
-
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
-  api-docs:
-    path: /v3/api-docs
 
 management:
   tracing:
@@ -65,12 +43,8 @@ management:
           endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
   metrics:
     tags:
-      # Label comune a tutte le metriche: in Prometheus/Grafana distingue i servizi
-      # anche quando la stessa query aggrega piu' job.
       application: ${spring.application.name}
     distribution:
-      # Buckets sul timer delle richieste HTTP: senza istogramma Prometheus non puo'
-      # calcolare i quantili (il timer esporterebbe solo count, sum e max).
       percentiles-histogram:
         http.server.requests: true
   endpoints:
@@ -82,28 +56,17 @@ management:
       show-details: when-authorized
 
 # --- Logging & observability ---------------------------------------------
-# L'aspect di logging (parametri, durata, esiti) e il correlation id arrivano da
-# common-observability, con i default della libreria. Le property configurabili
-# sono `sanmartino.observability.*`, documentate in docs/observability.md.
 logging:
   level:
     root: INFO
     com.ginogipsy.sanmartino: DEBUG
-  # TraceId, SpanId e correlationId anche sulla console, dove il formato non e' JSON.
   pattern:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  # File di log per servizio: e' la sorgente che Promtail spedisce a Loki.
-  # LOG_DIR e' relativo alla working directory del processo (IntelliJ usa la
-  # cartella del modulo, `mvnw spring-boot:run` la stessa).
   file:
     name: ${LOG_DIR:./logs}/${spring.application.name}.log
   structured:
     format:
-      # Console leggibile in sviluppo; con LOG_CONSOLE_FORMAT=ecs diventa JSON,
-      # utile quando il servizio gira in container e i log escono su stdout.
       console: ${LOG_CONSOLE_FORMAT:}
-      # Elastic Common Schema: JSON con `log.level`, `service.name`, `message` e
-      # le chiavi MDC (correlationId, operation, durationMs, outcome) come campi.
       file: ecs
     ecs:
       service:

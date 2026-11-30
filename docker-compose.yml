@@ -68,23 +68,6 @@ services:
       timeout: 5s
       retries: 10
 
-  postgres-auth:
-    image: postgres:17-alpine
-    container_name: san-martino-postgres-auth
-    environment:
-      POSTGRES_DB: auth
-      POSTGRES_USER: auth
-      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-auth}
-    ports:
-      - "5437:5432"
-    volumes:
-      - postgres-auth-data:/var/lib/postgresql/data
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U auth -d auth" ]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   postgres-audit:
     image: postgres:17-alpine
     container_name: san-martino-postgres-audit
@@ -197,9 +180,6 @@ services:
         vault kv put secret/auth-service \
             spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:9080/realms/san-martino \
             spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9080/realms/san-martino/protocol/openid-connect/certs \
-            spring.datasource.url=jdbc:postgresql://localhost:5437/auth \
-            spring.datasource.username=auth \
-            spring.datasource.password=${AUTH_DB_PASSWORD:-auth} \
             keycloak.server-url=http://localhost:9080 \
             keycloak.realm=san-martino \
             keycloak.client-id=admin-cli-wrapper \
@@ -214,6 +194,7 @@ services:
             EVENTS_URI=http://localhost:8081 \
             STANDS_URI=http://localhost:8082 \
             SAGA_URI=http://localhost:8083 \
+            AUTH_URI=http://localhost:8085 \
             AUDIT_URI=http://localhost:8086 \
             GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
 
@@ -287,13 +268,9 @@ services:
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
     depends_on:
       vault-init:
-        condition: service_completed_successfully # AGGIUNTO: auth-service parte solo dopo che vault-init ha finito
-      postgres-auth: # Assicurati che dipenda anche dal suo DB
-        condition: service_healthy
-      keycloak: # E da Keycloak se necessario
-        condition: service_healthy
-      kafka: # E da Kafka se necessario
-        condition: service_healthy
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_started
   events-service:
     profiles: ["apps"]
     build:
@@ -509,8 +486,7 @@ volumes:
   postgres-events-data:
   postgres-stands-data:
   postgres-saga-data:
-  postgres-keycloak-data: # Nuovo volume registrato
-  postgres-auth-data: # Nuovo volume registrato
+  postgres-keycloak-data:
   postgres-audit-data:
   prometheus-data:
   loki-data:

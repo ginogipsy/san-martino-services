@@ -48,6 +48,12 @@ public class FallbackController {
                 "Il microservizio Audit non risponde in tempo. Riprova tra qualche secondo.");
     }
 
+    @RequestMapping("/auth")
+    public ResponseEntity<ProblemDetail> authFallback() {
+        return fallback("Auth service unavailable",
+                "Il servizio di autenticazione non risponde in tempo. Riprova tra qualche secondo.");
+    }
+
     private ResponseEntity<ProblemDetail> fallback(String title, String detail) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, detail);
         problem.setTitle(title);

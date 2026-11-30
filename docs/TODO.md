@@ -1,25 +1,48 @@
 # Roadmap & Backlog — Ecosistema San Martino
 
-Documento di tracciamento delle prossime evoluzioni tecniche, didattiche e di business pianificate per l'ecosistema **"
-Le Cantine di San Martino"** (`san-martino-services`, `san-martino-user-panel`, `sanmartinoapp`).
+Documento di tracciamento delle evoluzioni tecniche, didattiche e di business pianificate per l'ecosistema **"Le Cantine
+di San Martino"** (`san-martino-services`, `san-martino-user-panel`, `sanmartinoapp`).
 
 ---
 
-## 1. Porting Didattico Spring Boot -> Quarkus (In Corso)
+## 1. Porting Architetturale & Didattico Spring Boot 4 -> Quarkus 3.40 LTS (In Corso)
 
-- [ ] **Strategia di migrazione & architettura:**
-    - Analisi comparativa tra migrazione graduale per microservizio (*Strangler Fig*), *Spring Compatibility Extensions*
-      e **Quarkus nativo puro** (Jakarta CDI `ArC`, Jakarta REST, Hibernate ORM with Panache), valutando costi, rischi e
-      scelte di business.
-- [ ] **Percorso pratico step-by-step:**
-    1. Setup Maven Quarkus BOM, generazione API-First OpenAPI e configurazione `application.properties` / profili
-       `%dev`, `%test`, `%prod`.
-    2. Dependency Injection build-time con **ArC (`@ApplicationScoped`, `@Inject`)** vs reflection runtime di Spring.
-    3. Persistenza dati con **Hibernate ORM with Panache** + **Flyway** + Quarkus Dev Services / Testcontainers.
-    4. Integrazione **Quarkus Vault** + autenticazione **OIDC / SmallRye JWT** con Keycloak.
-    5. Messaggistica **SmallRye Reactive Messaging (Kafka)**, fault tolerance (**SmallRye Fault Tolerance**) e
-       osservabilità (**Quarkus OpenTelemetry + Micrometer**).
-    6. Test con `@QuarkusTest` / `@QuarkusIntegrationTest` e confronto startup/RAM JVM vs Native Image GraalVM.
+Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUARKUS_MIGRATION_GUIDE.md).
+
+- [x] **Step 1 — Strategia *Strangler Fig*, Contratto API-First `api/auth-api.yaml` (`/v1/auth`), Statelessness &
+  Adattamento Client (`#67`, `#65`, `#66`):**
+    - Creata guida ADR [docs/QUARKUS_MIGRATION_GUIDE.md](QUARKUS_MIGRATION_GUIDE.md) (confronto FinOps build-time vs
+      runtime, pro/contro Quarkus, chiarimento *Saga Pattern* vs 2PC/XA, roadmap in 7 step).
+    - Formalizzato contratto OpenAPI 3 [api/auth-api.yaml](../api/auth-api.yaml) su `/v1/auth` con errori standard **RFC
+      7807 Problem Details** (`application/problem+json`), mantenendo `LegacyAuthController` su `/api/auth` per
+      retrocompatibilità zero-downtime.
+    - Reso `auth-service` **100% stateless** (rimossi PostgreSQL `postgres-auth` inutilizzato da Compose/K8s/Vault,
+      Flyway, JPA, Lombok, `RestTemplate` e 3 controller legacy che esponevano `UserRepresentation` di Keycloak).
+    - Aggiunta rotta `/v1/auth/**` + Circuit Breaker `authCb` + fallback RFC 7807 su `gateway`.
+    - Adattati `san-martino-user-panel` (`#65`) e `sanmartinoapp` (`#66`, client generato `openApiGenerateAuth`) a
+      `/v1/auth`, proteggendo gli interceptor dal rifiuto *proactive auth* di Quarkus su header `Bearer` scaduti verso
+      endpoint pubblici.
+- [ ] **Step 2 — Primo Microservizio su Quarkus 3.40.1.2 LTS (`auth-service`):**
+    - Sostituzione interna di Spring Boot con **Quarkus 3.40 LTS** su Java 25 LTS mantenendo invariato il contratto
+      `/v1/auth`: Jakarta CDI `ArC` (`@ApplicationScoped`, `@Inject`), `quarkus-rest-jackson`, `@ConfigMapping`,
+      `quarkus-oidc` / `quarkus-smallrye-jwt`, `quarkus-vault`, MicroProfile `@RegisterRestClient` verso Keycloak e
+      `@QuarkusTest`.
+- [ ] **Step 3 — Libreria di Osservabilità & Audit Quarkus (`common-observability-quarkus`):**
+    - Porting di `@Logged`, `@Masked` e `@Auditable` da Spring AOP runtime a **Jakarta CDI `@InterceptorBinding`**
+      build-time (zero reflection), filtri JAX-RS per `X-Correlation-Id`, OpenTelemetry OTLP, Prometheus (`/q/metrics`)
+      e SmallRye Health (`/q/health/*`).
+- [ ] **Step 4 — Microservizio CRUD Stateful API-First (`events-service` -> Quarkus 3.40 LTS):**
+    - **Hibernate ORM with Panache** (*Repository Pattern* vs *Active Record*), Flyway, **Java 25 Virtual Threads (
+      `@RunOnVirtualThread`)**, Quarkus Dev Services / Testcontainers.
+- [ ] **Step 5 — Microservizi Event-Driven su Kafka (`audit-service` & `notifications-service` -> Quarkus 3.40 LTS):**
+    - **SmallRye Reactive Messaging (`@Incoming`)**, gestione offset/DLQ e push FCM.
+- [ ] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40 LTS):**
+    - Query Panache/JPA multi-edizione, concorrenza `StandKeypadService` e sicurezza granulare `@RolesAllowed` +
+      `JsonWebToken`.
+- [ ] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):**
+    - MicroProfile `@RegisterRestClient`, **SmallRye Fault Tolerance** (`@Timeout`, `@Retry`, `@CircuitBreaker`,
+      `@Fallback`), *Transactional Outbox Pattern* e ottimizzazione `Dockerfile` (`fast-jar` Quarkus) + probe K8s
+      `/q/health/live` e `/q/health/ready`.
 
 ---
 
