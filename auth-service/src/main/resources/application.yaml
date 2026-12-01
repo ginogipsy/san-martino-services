@@ -1,75 +1,129 @@
-spring:
+quarkus:
   application:
     name: auth-service
-  config:
-    import: vault://
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          # URL del realm OIDC per validare i token JWT in ingresso
-          issuer-uri: ${KEYCLOAK_ISSUER_URI}
-          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI}
-  cloud:
-    vault:
-      host: localhost
-      port: 8200
-      scheme: http
-      authentication: TOKEN
-      token: my-root-token # Sola configurazione di fallback sviluppo locale (sovrascritta in K8s/Cloud)
-      kv:
-        enabled: true
-        backend: secret
-        default-context: auth-service
+  http:
+    port: ${AUTH_PORT:8085}
+    auth:
+      # Autenticazione lazy: consente ai @ServerExceptionMapper di intercettare anche
+      # token Bearer mancanti o malformati restituendo sempre RFC 7807 Problem JSON.
+      proactive: false
 
-# Parametri Admin Client / OIDC Token Endpoint (Anti-Corruption Layer verso Keycloak)
-keycloak:
-  server-url: ${KEYCLOAK_SERVER_URL}
-  realm: ${KEYCLOAK_REALM}
-  client-id: ${KEYCLOAK_CLIENT_ID}
-  client-secret: ${KEYCLOAK_CLIENT_SECRET}
+  # Validazione JWT / OIDC lato Resource Server (verso Keycloak)
+  oidc:
+    auth-server-url: ${KEYCLOAK_ISSUER_URI:http://localhost:9080/realms/san-martino}
+    application-type: service
+    roles:
+      role-claim-path: realm_access/roles
 
-server:
-  port: ${AUTH_PORT:8085}
+  # Client REST dichiarativo verso /realms/{realm}/protocol/openid-connect/token
+  rest-client:
+    keycloak-oidc:
+      url: ${keycloak.server-url}
 
-management:
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  opentelemetry:
-    tracing:
-      export:
-        otlp:
-          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  metrics:
-    tags:
-      application: ${spring.application.name}
-    distribution:
-      percentiles-histogram:
-        http.server.requests: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
-  endpoint:
+  # Disabilita DevServices automatici (usiamo Docker Compose / Kind espliciti)
+  keycloak:
+    devservices:
+      enabled: false
+  vault:
+    devservices:
+      enabled: false
+    # Evita che un riavvio transitorio di Vault faccia fallire la readinessProbe del pod stateless
     health:
-      show-details: when-authorized
+      enabled: false
 
-# --- Logging & observability ---------------------------------------------
-logging:
-  level:
-    root: INFO
-    com.ginogipsy.sanmartino: DEBUG
-  pattern:
-    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  file:
-    name: ${LOG_DIR:./logs}/${spring.application.name}.log
-  structured:
-    format:
-      console: ${LOG_CONSOLE_FORMAT:}
-      file: ecs
-    ecs:
-      service:
-        name: ${spring.application.name}
-        version: ${LOG_SERVICE_VERSION:0.0.1}
-        environment: ${LOG_ENVIRONMENT:local}
+  # Metriche Prometheus (/q/metrics)
+  micrometer:
+    enabled: true
+    binder:
+      http-server:
+        enabled: true
+      jvm: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+        path: /q/metrics
+
+  # Tracing distribuito OpenTelemetry (protocollo nativo OTLP gRPC su Vert.x verso Tempo :4317)
+  otel:
+    service:
+      name: auth-service
+    traces:
+      sampler:
+        ~: traceidratio
+        arg: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    exporter:
+      otlp:
+        traces:
+          protocol: grpc
+          endpoint: ${QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4317}
+
+  # Logging strutturato ECS JSON (compatibile con Promtail, Grafana Alloy e Loki)
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: ${SANMARTINO_LOG_LEVEL:DEBUG}
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [auth-service,%X{traceId},%X{spanId},%X{correlationId}] (%t) %s%e%n"
+      json:
+        enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
+        log-format: ecs
+        mdc-flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+    file:
+      enabled: ${QUARKUS_LOG_FILE_ENABLED:true}
+      path: ${LOG_DIR:./logs}/auth-service.log
+      json:
+        enabled: true
+        log-format: ecs
+        mdc-flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+
+# Parametri Anti-Corruption Layer verso Keycloak (sovrascritti a runtime da Vault secret/auth-service)
+keycloak:
+  server-url: ${KEYCLOAK_SERVER_URL:http://localhost:9080}
+  realm: ${KEYCLOAK_REALM:san-martino}
+  client-id: ${KEYCLOAK_CLIENT_ID:admin-cli-wrapper}
+  client-secret: ${KEYCLOAK_CLIENT_SECRET:YOUR_CLIENT_SECRET_PLACEHOLDER}
+
+# --- Profili Quarkus (%dev, %prod, %test) -----------------------------------
+"%dev":
+  quarkus:
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: auth-service
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  quarkus:
+    log:
+      console:
+        json:
+          enabled: ${QUARKUS_LOG_CONSOLE_JSON:true}
+      file:
+        enabled: ${QUARKUS_LOG_FILE_ENABLED:false}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: auth-service
+
+"%test":
+  quarkus:
+    http:
+      test-port: 0
+    oidc:
+      tenant-enabled: false
+    otel:
+      sdk:
+        disabled: true
+    log:
+      file:
+        enabled: false
+      console:
+        json:
+          enabled: false

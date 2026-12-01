@@ -1,16 +1,19 @@
 # syntax=docker/dockerfile:1
 # ---------------------------------------------------------------------------
-# Immagine di UN servizio del monorepo, scelto con --build-arg SERVICE.
+# Immagine multi-stage ibrida di UN servizio del monorepo (Quarkus fast-jar
+# oppure Spring Boot layered JAR), scelto con --build-arg SERVICE.
 #
-#   docker build --build-arg SERVICE=events-service \
-#                -t ghcr.io/ginogipsy/sanmartino/events-service:<versione> .
+#   docker build --build-arg SERVICE=auth-service \
+#                -t ghcr.io/ginogipsy/sanmartino/auth-service:<versione> .
 #
 # Il context è la radice del repo, non la cartella del modulo: Maven ha bisogno
-# del parent pom e di common-observability per costruire qualunque servizio.
+# del parent pom, dei contratti api/*.yaml e delle librerie comuni.
 #
-# Perché un Dockerfile e non `spring-boot:build-image`: l'approccio Dockerfile
-# multi-stage estrae i jar a layer (spring-boot-loader, dependencies, application)
-# garantendo build e caching deterministici e indipendenti dal builder Paketo.
+# Supporta in modo trasparente la convivenza Strangler Fig:
+#   - Quarkus 3.40 LTS (`target/quarkus-app/`): separa `lib/`, `quarkus-run.jar`,
+#     `quarkus/` (bytecode build-time) e `app/` su 4 layer OCI indipendenti.
+#   - Spring Boot 4 (`jarmode=tools extract --layers`): separa `dependencies/`,
+#     `spring-boot-loader/`, `snapshot-dependencies/` e `application/`.
 # ---------------------------------------------------------------------------
 
 ARG JAVA_VERSION=25
@@ -35,10 +38,18 @@ RUN --mount=type=cache,target=/root/.m2 \
         -Dmaven.wagon.http.retryHandler.count=5 \
         -pl ":${SERVICE}" -am -DskipTests ${REVISION:+-Drevision=${REVISION}} package
 
-# Il jar estratto a layer: dipendenze, loader e codice del servizio diventano
-# layer separati, e un cambio di codice non ritrasferisce le dipendenze.
-RUN java -Djarmode=tools -jar "${SERVICE}/target/${SERVICE}-"*.jar \
-         extract --layers --launcher --destination /extracted
+# Estrazione unificata su 4 layer ordinati per frequenza di modifica crescente:
+# un cambio al codice del servizio invalida solo l'ultimo layer (`application`).
+RUN mkdir -p /extracted/dependencies /extracted/spring-boot-loader /extracted/snapshot-dependencies /extracted/application \
+ && if [ -d "${SERVICE}/target/quarkus-app" ]; then \
+      cp -r "${SERVICE}/target/quarkus-app/lib" /extracted/dependencies/ && \
+      cp "${SERVICE}/target/quarkus-app/quarkus-run.jar" /extracted/spring-boot-loader/ && \
+      cp -r "${SERVICE}/target/quarkus-app/quarkus" /extracted/snapshot-dependencies/ && \
+      cp -r "${SERVICE}/target/quarkus-app/app" /extracted/application/; \
+    else \
+      java -Djarmode=tools -jar "${SERVICE}/target/${SERVICE}-"*.jar \
+           extract --layers --launcher --destination /extracted; \
+    fi
 
 # --- Stage 2: runtime ------------------------------------------------------
 FROM eclipse-temurin:${JAVA_VERSION}-jre
@@ -46,7 +57,9 @@ FROM eclipse-temurin:${JAVA_VERSION}-jre
 # Utente non root con UID numerico, così il pod può dichiarare runAsNonRoot e
 # Kubernetes è in grado di verificarlo.
 RUN groupadd --system --gid 10001 app \
- && useradd --system --uid 10001 --gid app --no-create-home app
+ && useradd --system --uid 10001 --gid app --no-create-home app \
+ && printf '#!/bin/sh\nif [ -f /app/quarkus-run.jar ]; then\n  exec java -jar /app/quarkus-run.jar "$@"\nelse\n  exec java org.springframework.boot.loader.launch.JarLauncher "$@"\nfi\n' > /usr/local/bin/entrypoint.sh \
+ && chmod 0755 /usr/local/bin/entrypoint.sh
 WORKDIR /app
 
 COPY --from=build /extracted/dependencies/ ./
@@ -56,7 +69,7 @@ COPY --from=build /extracted/application/ ./
 
 # LOG_DIR di default è ./logs, relativo alla working directory: deve esistere ed
 # essere scrivibile dall'utente del processo. In K8s, con il filesystem in sola
-# lettura, ci si monta sopra un emptyDir.
+# lettura, i log escono solo su stdout in formato JSON ECS.
 RUN mkdir logs && chown app:app logs
 USER 10001
 
@@ -64,6 +77,5 @@ USER 10001
 # nodo. È un default: JAVA_TOOL_OPTIONS si sovrascrive dal Deployment.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
-# Nessun EXPOSE: la porta dipende dal servizio (server.port in application.yaml)
-# e la dichiara il Deployment.
-ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]
+# Entrypoint unificato (exec mantiene `java` come PID 1 per ricevere SIGTERM).
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

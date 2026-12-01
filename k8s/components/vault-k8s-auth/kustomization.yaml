@@ -21,4 +21,8 @@ patches:
   - path: patch.yaml
     target:
       kind: Deployment
-      labelSelector: app.kubernetes.io/component=backend
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime!=quarkus
+  - path: quarkus-patch.yaml
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime=quarkus

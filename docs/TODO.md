@@ -22,11 +22,14 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
     - Adattati `san-martino-user-panel` (`#65`) e `sanmartinoapp` (`#66`, client generato `openApiGenerateAuth`) a
       `/v1/auth`, proteggendo gli interceptor dal rifiuto *proactive auth* di Quarkus su header `Bearer` scaduti verso
       endpoint pubblici.
-- [ ] **Step 2 — Primo Microservizio su Quarkus 3.40.1.2 LTS (`auth-service`):**
-    - Sostituzione interna di Spring Boot con **Quarkus 3.40 LTS** su Java 25 LTS mantenendo invariato il contratto
-      `/v1/auth`: Jakarta CDI `ArC` (`@ApplicationScoped`, `@Inject`), `quarkus-rest-jackson`, `@ConfigMapping`,
-      `quarkus-oidc` / `quarkus-smallrye-jwt`, `quarkus-vault`, MicroProfile `@RegisterRestClient` verso Keycloak e
-      `@QuarkusTest`.
+- [x] **Step 2 — Primo Microservizio su Quarkus 3.40.1.2 LTS (`auth-service`):**
+    - Sostituito integralmente Spring Boot con **Quarkus 3.40.1.2 LTS** su Java 25 LTS mantenendo invariato il contratto
+      `/v1/auth` (+ adapter zero-downtime `/api/auth`): Jakarta CDI `ArC` (`@ApplicationScoped`, `@Produces`),
+      `quarkus-rest-jackson` + `@RunOnVirtualThread`, `@ConfigMapping` (`KeycloakProperties`), `quarkus-oidc` +
+      `KeycloakRoleAugmentor`, `quarkus-vault:4.10.0` (Token + K8s ServiceAccount Auth), MicroProfile
+      `@RegisterRestClient` (`KeycloakOidcTokenClient`), `@ServerExceptionMapper` RFC 7807, `Dockerfile` multi-stage
+      ibrido (`fast-jar` + Spring layered JAR), manifest K8s `quarkus-defaults.yaml` (-50% RAM) e suite `@QuarkusTest`
+      (13/13 test verdi, 0 issue PMD/SpotBugs).
 - [ ] **Step 3 — Libreria di Osservabilità & Audit Quarkus (`common-observability-quarkus`):**
     - Porting di `@Logged`, `@Masked` e `@Auditable` da Spring AOP runtime a **Jakarta CDI `@InterceptorBinding`**
       build-time (zero reflection), filtri JAX-RS per `X-Correlation-Id`, OpenTelemetry OTLP, Prometheus (`/q/metrics`)

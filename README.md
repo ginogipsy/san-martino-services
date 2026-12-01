@@ -4,22 +4,27 @@ Monorepo Maven multi-modulo per il backend dell'ecosistema **"Le Cantine di San 
 
 ## Stack Tecnologico
 
-- **Java 25 (LTS)** + **Spring Boot 4.0.6** / Spring Framework 7 / Spring Cloud 2025.1
-- **Approccio API-First**: contratti OpenAPI 3 (`api/*.yaml`) + generazione server `openapi-generator`
+- **Java 25 (LTS)** + architettura Cloud-Native progressiva **Quarkus 3.40.1.2 (LTS)** & **Spring Boot 4.0.6**
+  (*Strangler Fig*)
+- **Approccio API-First**: contratti OpenAPI 3 (`api/*.yaml`) + generazione server `openapi-generator` (`jaxrs-spec` su
+  Quarkus, `spring` su Spring Boot)
 - **Persistenza**: PostgreSQL 17 + migrazioni **Flyway** (con seed storico multi-edizione)
 - **Messaggistica & Saghe**: Apache Kafka (KRaft) per orchestrazione saghe e audit trail asincrono
-- **Sicurezza & Segreti**: OAuth2 / JWT con **Keycloak 26.8** + **HashiCorp Vault** KV
-- **Container & Orchestrazione**: `Dockerfile` multi-stage (`eclipse-temurin:25`, layered JAR non-root) + **Kubernetes /
-  Kustomize** (`Kind` locale + overlay `cloud` con PSA `restricted`, HPA, PDB, cert-manager)
-- **Testing & Qualità**: JUnit 5 + Testcontainers + MockMvc + analisi statica gratuita **SpotBugs & PMD** in CI
-- **Observability**: aspect AOP (`common-observability`) + log JSON ECS → **Loki**, metriche Micrometer →
+- **Sicurezza & Segreti**: OAuth2 / OIDC / JWT con **Keycloak 26.8** + **HashiCorp Vault** KV (`quarkus-vault` &
+  `spring-cloud-vault`)
+- **Container & Orchestrazione**: `Dockerfile` multi-stage ibrido (`eclipse-temurin:25`, Quarkus `fast-jar` 4-layer +
+  Spring layered JAR non-root) + **Kubernetes / Kustomize** (`Kind` locale + overlay `cloud` con PSA `restricted`, HPA,
+  PDB, cert-manager e profilo risorse dedicato Quarkus -50% RAM)
+- **Testing & Qualità**: JUnit 5 + `@QuarkusTest` / REST Assured + Testcontainers + MockMvc + analisi statica gratuita
+  **SpotBugs & PMD** in CI
+- **Observability**: log JSON ECS → **Loki**, metriche Micrometer (`/q/metrics` e `/actuator/prometheus`) →
   **Prometheus**, tracing distribuito OpenTelemetry OTLP → **Tempo**, dashboard **Grafana**
 
 ## Topologia & Architettura
 
 ```
 gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
-  ├─→ auth-service          (100% Stateless BFF / ACL davanti a Keycloak 26 — OIDC/JWT su /v1/auth)
+  ├─→ auth-service          (Quarkus 3.40 LTS — 100% Stateless BFF / ACL davanti a Keycloak 26 su /v1/auth)
   ├─→ events-service        (PostgreSQL — edizioni della festa UPCOMING / PAST)
   ├─→ stands-service        (PostgreSQL — cantine multi-edizione, menu, ricerca fuzzy,
   │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT)
@@ -30,17 +35,20 @@ infra: Keycloak • HashiCorp Vault • Kafka • Grafana / Loki / Prometheus / 
 iot:   esp32-stand-keypad   (Firmware ESP32 per pulsantiere fisiche Cassa / Cucina / Consegna)
 ```
 
-Tutti i microservizi dipendono da **`common-observability`**, libreria interna condivisa che fornisce logging
-strutturato AOP (`@Logged`, `@Masked`), propagazione `X-Correlation-Id` su HTTP e Kafka, header `X-Trace-Id`, tracing
-distribuito OpenTelemetry e business audit logging dichiarativo (`@Auditable`).
+I microservizi Spring Boot condividono **`common-observability`** (logging strutturato AOP `@Logged` / `@Masked`,
+propagazione `X-Correlation-Id`, `X-Trace-Id` e `@Auditable`), mentre i microservizi migrati a **Quarkus 3.40 LTS**
+espongono nativamente probe `/q/health/*`, metriche `/q/metrics`, tracing OTLP gRPC su Vert.x e log JSON ECS compatibili
+con lo stesso stack Grafana/Loki/Tempo/Prometheus.
 
 ## Stato dei Moduli
 
-- ✅ `common-observability` — libreria AOP di logging, correlation ID, tracing OTLP e `@Auditable`
+- ✅ `common-observability` — libreria AOP di logging, correlation ID, tracing OTLP e `@Auditable` (prossimo Step 3:
+  `common-observability-quarkus` con interceptor CDI build-time)
 - ✅ `gateway` — routing centralizzato (`/v1/**`), circuit breaker/timeout Resilience4j, fallback e public config da
   Vault
-- ✅ `auth-service` — BFF / Anti-Corruption Layer **stateless** API-First (`api/auth-api.yaml` su `/v1/auth`), OIDC/JWT
-  con Keycloak 26 e risposta errori RFC 7807 (pronto per migrazione Step 2 a Quarkus 3.40 LTS)
+- ✅ `auth-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 2 completato): BFF / Anti-Corruption Layer **100%
+  stateless** API-First (`api/auth-api.yaml` su `/v1/auth` + alias `/api/auth`), Java 25 Virtual Threads
+  (`@RunOnVirtualThread`), OIDC/JWT con Keycloak 26, Vault KV/K8s Auth ed errori RFC 7807 (`@ServerExceptionMapper`)
 - ✅ `events-service` — CRUD edizioni della festa (`2014`–`2026`) con stato dinamico `UPCOMING` / `PAST`
 - ✅ `stands-service` — cantine multi-evento (`stand_event_participations`), menu per edizione e continuità storica delle
   recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione recensioni, preferiti, gestione staff e

@@ -12,98 +12,125 @@
 
     <artifactId>auth-service</artifactId>
     <name>auth-service</name>
-    <description>Servizio stateless BFF / Anti-Corruption Layer per autenticazione OIDC/JWT su Keycloak.</description>
+    <description>Servizio stateless Cloud-Native su Quarkus 3.40 LTS (BFF / Anti-Corruption Layer OIDC/JWT davanti a
+        Keycloak).
+    </description>
 
     <properties>
-        <keycloak.admin.client.version>26.0.9</keycloak.admin.client.version>
         <openapi.spec>${project.basedir}/../api/auth-api.yaml</openapi.spec>
         <openapi.base.package>com.ginogipsy.sanmartino.auth.api.generated</openapi.base.package>
+        <maven.compiler.parameters>true</maven.compiler.parameters>
     </properties>
 
+    <!-- Il BOM di Quarkus 3.40 LTS dichiarato nel modulo figlio ha priorita' ("nearest definition")
+         sul dependencyManagement ereditato dal parent Spring Boot durante la convivenza Strangler Fig. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.quarkus.platform</groupId>
+                <artifactId>quarkus-bom</artifactId>
+                <version>${quarkus.platform.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.quarkiverse.vault</groupId>
+                <artifactId>quarkus-vault</artifactId>
+                <version>${quarkus-vault.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
-        <!-- Osservabilita': aspect di logging AOP + correlation id in MDC -->
+        <!-- Core CDI Build-Time (ArC) + Configurazione YAML -->
         <dependency>
-            <groupId>com.ginogipsy.sanmartino</groupId>
-            <artifactId>common-observability</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-arc</artifactId>
         </dependency>
         <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-registry-prometheus</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-actuator</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-config-yaml</artifactId>
         </dependency>
 
-        <!-- Web + Validation (API-First /v1/auth, 100% stateless: nessun DB locale) -->
+        <!-- Jakarta REST (RESTEasy Reactive su Eclipse Vert.x) + Jackson + Bean Validation -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest-jackson</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-validation</artifactId>
-        </dependency>
-
-        <!-- Security + OAuth2 Resource Server (JWT OIDC) -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest-client-jackson</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-hibernate-validator</artifactId>
         </dependency>
 
-        <!-- Vault Secrets -->
+        <!-- Sicurezza OIDC / JWT & Keycloak Admin REST Client compatibile Vert.x -->
         <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-vault-config</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-oidc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-keycloak-admin-rest-client</artifactId>
         </dependency>
 
-        <!-- Keycloak Admin Client (ACL interno, mai esposto nei DTO HTTP) -->
+        <!-- Segreti Runtime: HashiCorp Vault (KV + Kubernetes ServiceAccount Auth) -->
         <dependency>
-            <groupId>org.keycloak</groupId>
-            <artifactId>keycloak-admin-client</artifactId>
-            <version>${keycloak.admin.client.version}</version>
+            <groupId>io.quarkiverse.vault</groupId>
+            <artifactId>quarkus-vault</artifactId>
         </dependency>
 
-        <!-- Helpers richiesti dal codice generato OpenAPI -->
+        <!-- Osservabilita' Cloud-Native: Health (/q/health/*), Prometheus (/q/metrics), OTel, JSON ECS Logs -->
         <dependency>
-            <groupId>org.openapitools</groupId>
-            <artifactId>jackson-databind-nullable</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-health</artifactId>
         </dependency>
         <dependency>
-            <groupId>io.swagger.core.v3</groupId>
-            <artifactId>swagger-annotations</artifactId>
-            <version>2.2.25</version>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-micrometer-registry-prometheus</artifactId>
         </dependency>
         <dependency>
-            <groupId>jakarta.annotation</groupId>
-            <artifactId>jakarta.annotation-api</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-opentelemetry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-logging-json</artifactId>
         </dependency>
 
-        <!-- Test -->
+        <!-- Test (@QuarkusTest, @InjectMock, REST Assured, @TestSecurity / @JwtSecurity) -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-junit</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-junit-mockito</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-test-security</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-test-security-oidc</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.rest-assured</groupId>
+            <artifactId>rest-assured</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <!-- API-First: genera interfacce Jakarta REST (JAX-RS 3.1) pure dallo stesso contratto api/auth-api.yaml -->
             <plugin>
                 <groupId>org.openapitools</groupId>
                 <artifactId>openapi-generator-maven-plugin</artifactId>
@@ -115,38 +142,68 @@
                         </goals>
                         <configuration>
                             <inputSpec>${openapi.spec}</inputSpec>
-                            <generatorName>spring</generatorName>
-                            <library>spring-boot</library>
+                            <generatorName>jaxrs-spec</generatorName>
+                            <invokerPackage>${openapi.base.package}</invokerPackage>
                             <apiPackage>${openapi.base.package}</apiPackage>
                             <modelPackage>${openapi.base.package}.model</modelPackage>
-                            <invokerPackage>${openapi.base.package}.invoker</invokerPackage>
                             <generateApiTests>false</generateApiTests>
                             <generateModelTests>false</generateModelTests>
                             <generateApiDocumentation>false</generateApiDocumentation>
                             <generateModelDocumentation>false</generateModelDocumentation>
                             <configOptions>
-                                <useSpringBoot3>true</useSpringBoot3>
+                                <sourceFolder>src/main/java</sourceFolder>
                                 <interfaceOnly>true</interfaceOnly>
-                                <useTags>true</useTags>
-                                <openApiNullable>true</openApiNullable>
+                                <returnResponse>true</returnResponse>
                                 <useJakartaEe>true</useJakartaEe>
+                                <useBeanValidation>true</useBeanValidation>
+                                <useTags>true</useTags>
+                                <openApiNullable>false</openApiNullable>
+                                <useSwaggerAnnotations>false</useSwaggerAnnotations>
                                 <dateLibrary>java8</dateLibrary>
-                                <skipDefaultInterface>true</skipDefaultInterface>
-                                <hateoas>false</hateoas>
-                                <documentationProvider>none</documentationProvider>
                             </configOptions>
                         </configuration>
                     </execution>
                 </executions>
             </plugin>
 
+            <!-- Build-time augmentation Quarkus (ArC CDI, RESTEasy Reactive, OIDC, fast-jar) -->
             <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
+                <groupId>io.quarkus.platform</groupId>
+                <artifactId>quarkus-maven-plugin</artifactId>
+                <version>${quarkus.platform.version}</version>
+                <extensions>true</extensions>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build</goal>
+                            <goal>generate-code</goal>
+                            <goal>generate-code-tests</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <image>
-                        <name>${docker.image.prefix}/auth-service:${project.version}</name>
-                    </image>
+                    <systemPropertyVariables>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                        <maven.home>${maven.home}</maven.home>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <native.image.path>${project.build.directory}/${project.build.finalName}-runner
+                        </native.image.path>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                        <maven.home>${maven.home}</maven.home>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
         </plugins>

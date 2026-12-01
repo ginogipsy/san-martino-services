@@ -1,0 +1,94 @@
+# ---------------------------------------------------------------------------
+# Patch comune ai Deployment Quarkus 3.40 LTS (label component=backend, runtime=quarkus).
+#
+# Differenze strutturali e FinOps rispetto a spring-boot-defaults.yaml:
+#   - Scrape Prometheus su `/q/metrics` (anziche' `/actuator/prometheus`).
+#   - Probe SmallRye Health native (`/q/health/started`, `/q/health/live`, `/q/health/ready`)
+#     con startup molto piu' rapido grazie alla build-time augmentation di Quarkus (`ArC`).
+#   - Impronta di memoria dimezzata (-50% RAM): `192Mi` request / `384Mi` limit in locale
+#     (contro `384Mi` / `768Mi` dei servizi Spring Boot).
+#   - Tracing OTLP gRPC nativo su Eclipse Vert.x (`http://tempo:4317`).
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quarkus-defaults
+spec:
+  revisionHistoryLimit: 3
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /q/metrics
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          envFrom:
+            - configMapRef:
+                name: sanmartino-runtime
+            - configMapRef:
+                name: sanmartino-topology
+          env:
+            # Sovrascritto dal componente `vault-k8s-auth` in locale/cloud con il
+            # token proiettato della ServiceAccount Kubernetes.
+            - name: QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: vault-token
+                  key: token
+            - name: QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: http://tempo:4317
+            - name: QUARKUS_LOG_CONSOLE_JSON
+              value: "true"
+            - name: QUARKUS_LOG_FILE_ENABLED
+              value: "false"
+          startupProbe:
+            httpGet:
+              path: /q/health/started
+              port: http
+            periodSeconds: 3
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /q/health/ready
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ "ALL" ]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

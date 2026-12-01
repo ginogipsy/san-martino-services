@@ -48,23 +48,43 @@ spring:
 
 **Nota:** Dopo aver aggiunto questa configurazione, rimuovi tutti i valori hardcoded o di default per le proprietà che vuoi gestire in Vault.
 
+**Configurazione per i microservizi migrati a Quarkus 3.40 LTS (`io.quarkiverse.vault:quarkus-vault`):**
+
+```yaml
+"%dev":
+  quarkus:
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: <NOME_SERVIZIO> # legge secret/<NOME_SERVIZIO> su KV v2
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  quarkus:
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: <NOME_SERVIZIO>
+      # In Kubernetes/Cloud `vault-k8s-auth/quarkus-patch.yaml` inietta automaticamente
+      # QUARKUS_VAULT_AUTHENTICATION_KUBERNETES_ROLE e il token JWT con audience `vault`.
+```
+
 ---
 
 #### 3. **Inserimento dei Segreti in Vault (Ambiente Generico/Default)**
 
-Questi comandi inseriscono i segreti nel percorso `secret/<NOME_SERVIZIO>`. Questi valori verranno utilizzati se nessun profilo Spring specifico è attivo, o come fallback se un profilo specifico non definisce un certo segreto.
+Questi comandi inseriscono i segreti nel percorso `secret/<NOME_SERVIZIO>`. Questi valori verranno utilizzati se nessun
+profilo specifico è attivo, o come fallback se un profilo specifico non definisce un certo segreto.
 
 **Sostituisci i placeholder con i tuoi valori reali.**
 
 ```sh
-# --- auth-service (100% stateless: nessun database locale) ---
+# --- auth-service (Quarkus 3.40 LTS — 100% stateless: nessun database locale) ---
 vault kv put secret/auth-service \
-    spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:9080/realms/san-martino \
-    spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9080/realms/san-martino/protocol/openid-connect/certs \
+    quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
     keycloak.server-url=http://localhost:9080 \
     keycloak.realm=san-martino \
     keycloak.client-id=admin-cli-wrapper \
-    keycloak.client-secret=d457ab89-9283-4d14-b3ba-8f82a5a244f5
+    keycloak.client-secret=YOUR_CLIENT_SECRET_PLACEHOLDER
 
 # --- events-service ---
 vault kv put secret/events-service \

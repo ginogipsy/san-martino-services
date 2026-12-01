@@ -1,0 +1,18 @@
+# Risorse dei servizi Quarkus 3.40 LTS in cloud (label component=backend, runtime=quarkus).
+# Rispetto ai servizi Spring Boot (512Mi request / 1Gi limit), Quarkus dimezza il fabbisogno
+# di RAM per replica (-50% FinOps) grazie alla DI build-time ArC e all'assenza di reflection.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quarkus-resources
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+            limits:
+              memory: 512Mi

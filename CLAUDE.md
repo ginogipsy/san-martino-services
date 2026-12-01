@@ -10,7 +10,7 @@ Il sistema è composto da tre repository locali interconnessi:
 
 ```
 /home/francesco-grossi/Projects/san-martino/
-├── san-martino-services/         # Backend monorepo Maven (Java 25 LTS / Spring Boot 4.0.6) + K8s
+├── san-martino-services/         # Backend monorepo Maven (Java 25 LTS / Quarkus 3.40 LTS + Spring Boot 4.0.6) + K8s
 ├── san-martino-user-panel/       # Frontend Web SPA (Angular 21 / NGINX unprivileged)
 └── sanmartinoapp/                # Mobile App Android nativa (Kotlin / Jetpack Compose)
 ```
@@ -19,12 +19,15 @@ Il sistema è composto da tre repository locali interconnessi:
 
 ## 2. Backend a Microservizi (`san-martino-services`)
 
-Monorepo Maven multi-modulo con approccio **API-First** (OpenAPI Generator) e architettura distribuita:
+Monorepo Maven multi-modulo con approccio **API-First** (OpenAPI Generator) e migrazione progressiva *Strangler Fig*
+verso **Quarkus 3.40.1.2 LTS**:
 
 * `gateway`: Spring Cloud Gateway MVC (routing unificato `/v1/**`, circuit breaker Resilience4j incluso `authCb`,
   iniezione correlation ID).
-* `auth-service`: BFF / Anti-Corruption Layer **100% stateless** API-First (`api/auth-api.yaml` su `/v1/auth` + alias
-  legacy `/api/auth`), integrato con Keycloak 26.8.2 (nessun database locale).
+* `auth-service` (**Quarkus 3.40.1.2 LTS**): BFF / Anti-Corruption Layer **100% stateless** API-First
+  (`api/auth-api.yaml` su `/v1/auth` + alias
+  legacy `/api/auth`), `@RunOnVirtualThread` (Java 25), `quarkus-oidc`, `quarkus-vault`, integrato con Keycloak 26.8.2
+  (nessun database locale).
 * `events-service`: Gestione edizioni della festa (`UPCOMING` / `PAST`) e seed storico (PostgreSQL).
 * `stands-service`: Gestione cantine multi-edizione (`stand_event_participations`), menu per anno con continuità storica
   delle recensioni, ricerca intelligente (fuzzy + sinonimi + analytics), moderazione recensioni, preferiti utente,
@@ -32,16 +35,19 @@ Monorepo Maven multi-modulo con approccio **API-First** (OpenAPI Generator) e ar
 * `saga-orchestrator`: Orchestrazione saghe distribuite per transazioni asincrone su Kafka (PostgreSQL).
 * `notifications-service`: Consumer di eventi da topic Kafka (`sanmartino.saga.events`) con push via Firebase Cloud Messaging (FCM).
 * `audit-service`: Tracciamento e audit trail eventi di business via Kafka (`sanmartino.audit.events`), con persistenza PostgreSQL e API protetta `ROLE_ADMIN`.
-* `common-observability`: Modulo AOP condiviso (aspect di logging, correlation ID in MDC, tracing distribuito Micrometer/OpenTelemetry OTLP + JDBC proxy, log JSON ECS, metriche Micrometer, aspect `@Auditable` per emissione audit).
+* `common-observability`: Modulo AOP condiviso per i servizi Spring Boot (aspect di logging, correlation ID in MDC,
+  tracing distribuito Micrometer/OpenTelemetry OTLP + JDBC proxy, log JSON ECS, metriche Micrometer, aspect `@Auditable`
+  per emissione audit).
 * `iot/esp32-stand-keypad`: Firmware Arduino/ESP32 per le pulsantiere fisiche di Cassa, Cucina e Consegna (5 display
   TM1637 + 10 slot LED/pulsanti).
 
 ### Comandi Backend
 ```bash
 docker compose up -d                              # Avvia solo infra locale (Vault, DB, Kafka, Keycloak, Grafana/Loki/Prometheus/Tempo); le app Java sono su profilo 'apps'
-./mvnw clean verify                               # Build e test dell'intero reactor
+./mvnw -pl auth-service quarkus:dev               # Avvia auth-service in Quarkus live-coding dev mode (porta 8085)
+./mvnw clean verify                               # Build e test dell'intero reactor (Quarkus + Spring Boot)
 ./mvnw -pl :<service> -am -DskipTests package     # Compilazione di un singolo modulo
-docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev . # Build immagine OCI
+docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev . # Build immagine OCI ibrida
 ```
 
 ### Gotchas & Regole Backend

@@ -178,8 +178,7 @@ services:
         echo 'Vault is ready. Populating secrets...'
 
         vault kv put secret/auth-service \
-            spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:9080/realms/san-martino \
-            spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9080/realms/san-martino/protocol/openid-connect/certs \
+            quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
             keycloak.server-url=http://localhost:9080 \
             keycloak.realm=san-martino \
             keycloak.client-id=admin-cli-wrapper \
@@ -262,10 +261,14 @@ services:
     ports:
       - "8085:8085"
     environment:
-      # In container i log escono su stdout: in JSON (ECS) Promtail li raccoglie dal
-      # socket Docker con i campi gia' strutturati, come i file scritti sull'host.
-      LOG_CONSOLE_FORMAT: ecs
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      # Quarkus 3.40 LTS: JSON ECS su stdout per Promtail, Vault HTTP e Tempo OTLP gRPC (:4317).
+      QUARKUS_LOG_CONSOLE_JSON: "true"
+      QUARKUS_LOG_FILE_ENABLED: "false"
+      QUARKUS_VAULT_URL: http://vault:8200
+      QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN: my-root-token
+      QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4317
+      KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/san-martino
+      KEYCLOAK_SERVER_URL: http://keycloak:8080
     depends_on:
       vault-init:
         condition: service_completed_successfully

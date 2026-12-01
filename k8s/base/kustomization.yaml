@@ -52,6 +52,7 @@ configMapGenerator:
       - SPRING_CLOUD_VAULT_HOST=vault
       - SPRING_CLOUD_VAULT_PORT=8200
       - SPRING_CLOUD_VAULT_SCHEME=http
+      - QUARKUS_VAULT_URL=http://vault:8200
       # Endpoint OTLP di Grafana Tempo nel cluster per il tracing distribuito.
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
   # Topologia interna: come i servizi si trovano fra loro nel cluster. Non è un
@@ -70,10 +71,14 @@ configMapGenerator:
       - CLIENTS_EVENTSBASEURL=http://events-service:8081
       - CLIENTS_STANDSBASEURL=http://stands-service:8082
 
-# Tutto ciò che è uguale per i sei Deployment Spring Boot (sicurezza, probe,
-# risorse, configurazione) sta in un solo patch, applicato per label.
+# Convivenza Strangler Fig: i Deployment backend ricevono il profilo runtime
+# appropriato (Spring Boot vs Quarkus 3.40 LTS) tramite label selector.
 patches:
   - path: spring-boot-defaults.yaml
     target:
       kind: Deployment
-      labelSelector: app.kubernetes.io/component=backend
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime!=quarkus
+  - path: quarkus-defaults.yaml
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime=quarkus

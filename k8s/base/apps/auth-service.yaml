@@ -1,5 +1,5 @@
-# auth-service — autenticazione, wrapper dell'Admin API di Keycloak.
-# Sicurezza, probe, risorse e configurazione comuni: ../spring-boot-defaults.yaml
+# auth-service — autenticazione stateless su Quarkus 3.40 LTS (BFF / ACL davanti a Keycloak).
+# Sicurezza, probe (/q/health/*), metriche (/q/metrics) e risorse: ../quarkus-defaults.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -12,6 +12,7 @@ metadata:
   labels:
     app.kubernetes.io/name: auth-service
     app.kubernetes.io/component: backend
+    app.kubernetes.io/runtime: quarkus
 spec:
   replicas: 1
   selector:
@@ -22,6 +23,7 @@ spec:
       labels:
         app.kubernetes.io/name: auth-service
         app.kubernetes.io/component: backend
+        app.kubernetes.io/runtime: quarkus
       annotations:
         prometheus.io/port: "8085"
     spec:

@@ -17,8 +17,7 @@
 set -eu
 
 vault kv put secret/auth-service \
-    spring.security.oauth2.resourceserver.jwt.issuer-uri=http://keycloak:8080/realms/san-martino \
-    spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://keycloak:8080/realms/san-martino/protocol/openid-connect/certs \
+    quarkus.oidc.auth-server-url=http://keycloak:8080/realms/san-martino \
     keycloak.server-url=http://keycloak:8080 \
     keycloak.realm=san-martino \
     keycloak.client-id=admin-cli-wrapper \

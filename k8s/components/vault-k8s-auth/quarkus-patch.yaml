@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# Auth KUBERNETES al posto del token statico per i Deployment Quarkus 3.40 LTS
+# (label component=backend, runtime=quarkus).
+#
+# Rimuove QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN (in modo che quarkus-vault
+# attivi automaticamente l'autenticazione KUBERNETES) e monta il token JWT
+# proiettato con audience `vault` rinnovato dal kubelet.
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-k8s-auth-quarkus
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          env:
+            - name: QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN
+              $patch: delete
+            - name: QUARKUS_VAULT_AUTHENTICATION_KUBERNETES_ROLE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/name']
+            - name: QUARKUS_VAULT_AUTHENTICATION_KUBERNETES_JWT_TOKEN_PATH
+              value: /var/run/secrets/vault/token
+          volumeMounts:
+            - name: vault-sa-token
+              mountPath: /var/run/secrets/vault
+              readOnly: true
+      volumes:
+        - name: vault-sa-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 3600
+                  path: token

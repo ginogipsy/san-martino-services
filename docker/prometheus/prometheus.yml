@@ -44,7 +44,7 @@ scrape_configs:
       - targets: ['host.docker.internal:8084']
 
   - job_name: auth-service
-    metrics_path: /actuator/prometheus
+    metrics_path: /q/metrics
     static_configs:
       - targets: ['host.docker.internal:8085']
 

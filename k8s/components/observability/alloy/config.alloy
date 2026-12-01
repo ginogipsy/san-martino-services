@@ -57,9 +57,10 @@ loki.process "ecs" {
 		selector = "{job=\"sanmartino\"}"
 
 		// `@` è un token riservato di JMESPath: il nome del campo va fra apici.
+		// coalesce gestisce sia il formato ECS annidato (Spring Boot) sia piatto (Quarkus).
 		stage.json {
 			expressions = {
-				level     = "log.level",
+				level     = "coalesce(\"log.level\", log.level)",
 				timestamp = "\"@timestamp\"",
 			}
 		}

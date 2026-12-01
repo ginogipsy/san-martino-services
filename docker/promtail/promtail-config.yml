@@ -39,12 +39,12 @@ scrape_configs:
           source: file
           __path__: /workspace/*/logs/*.log
     pipeline_stages:
-      # Estrae i campi ECS prodotti da Spring Boot (`logging.structured.format.file: ecs`).
+      # Estrae i campi ECS prodotti sia da Spring Boot (annidati) sia da Quarkus (chiavi piatte o annidate).
       - json:
           expressions:
-            level: 'log.level'
-            logger: 'log.logger'
-            service: 'service.name'
+            level: 'coalesce("log.level", log.level)'
+            logger: 'coalesce("log.logger", log.logger)'
+            service: 'coalesce("service.name", service.name)'
             # JMESPath: `@` è un token riservato (nodo corrente), quindi il nome
             # del campo ECS va fra doppi apici, altrimenti Promtail non parte.
             timestamp: '"@timestamp"'

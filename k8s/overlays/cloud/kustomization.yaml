@@ -104,10 +104,12 @@ configMapGenerator:
       - SPRING_CLOUD_VAULT_HOST=vault.example.org
       - SPRING_CLOUD_VAULT_PORT=8200
       - SPRING_CLOUD_VAULT_SCHEME=https
+      - QUARKUS_VAULT_URL=https://vault.example.org:8200
       - LOG_ENVIRONMENT=production
       # In produzione l'aspect di logging non scrive ingressi e uscite (solo a
       # DEBUG) ma continua a segnalare invocazioni lente e guasti.
       - LOGGING_LEVEL_COM_GINOGIPSY_SANMARTINO=INFO
+      - SANMARTINO_LOG_LEVEL=INFO
 
 patches:
   - path: ingress-tls.yaml
@@ -122,7 +124,11 @@ patches:
   - path: resources.yaml
     target:
       kind: Deployment
-      labelSelector: app.kubernetes.io/component=backend
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime!=quarkus
+  - path: quarkus-resources.yaml
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/component=backend,app.kubernetes.io/runtime=quarkus
   # Repliche decise dall'HPA (availability.yaml): il campo non deve esserci.
   - target:
       kind: Deployment
