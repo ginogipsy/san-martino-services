@@ -49,7 +49,50 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
 
 ---
 
-## 2. Gestione Economica di Piatti, Bevande e Incassi (Business)
+## 2. Governance Documentale Umani/AI (Diátaxis + ADR) & Design System Cross-Platform
+
+Obiettivo: rendere la conoscenza architetturale, operativa e visiva dell'ecosistema **100% resiliente** a riavvii di
+chat, cambi di modello/agente AI o ingresso di nuovi sviluppatori umani su tutti e 3 i repository
+(`san-martino-services`,
+`san-martino-user-panel`, `sanmartinoapp`).
+
+- [x] **Fondamenta `AGENTS.md` Backend (`san-martino-services`):**
+    - Introdotto lo standard vendor-neutral [AGENTS.md](../AGENTS.md) con *Progressive Disclosure* (tabella di routing
+      verso `docs/*`), le 8 direttive obbligatorie (inclusi *No Sycophancy* e *Token-Efficient Docs*) e symlink di
+      retrocompatibilità `CLAUDE.md -> AGENTS.md`.
+- [ ] **Ristrutturazione `docs/` secondo il framework Diátaxis & introduzione ADR (`san-martino-services`):**
+    - Normalizzazione di tutti i file in `kebab-case.md` organizzati per scopo cognitivo:
+        - `docs/ROADMAP.md` (evoluzione di `TODO.md` + consolidamento dei TODO sparsi, es. in `search-engine.md`).
+        - `docs/adr/` (*Architecture Decision Records* in formato MADR numerato e immutabile: es.
+          `0001-quarkus-3-40-lts-strangler-fig.md`, `0002-stateless-auth-keycloak-bff.md`,
+          `0003-saga-kafka-vs-2pc-lra.md`, `0004-cdi-build-time-interceptors.md`).
+        - `docs/architecture/` (visione d'insieme, flussi end-to-end, topologia dati/eventi).
+        - `docs/guides/` (runbook operativi: `vault.md`, `kubernetes.md`, `ci-cd.md`, `release.md`, `observability.md`,
+          `audit-logging.md`).
+        - `docs/standards/` (`coding-standards.md`, linee guida contratti OpenAPI & errori RFC 7807).
+- [ ] **Estensione standard `AGENTS.md` + Diátaxis a `san-martino-user-panel` e `sanmartinoapp`:**
+    - Creazione di `AGENTS.md` (+ symlink `CLAUDE.md`), `docs/ROADMAP.md`, `docs/adr/` e `docs/standards/` anche nei
+      repository Angular e Android, con routing esplicito verso contratti OpenAPI e Design System condiviso.
+- [ ] **Design System & Linee Guida UI/UX Unificate (`DESIGN_SYSTEM.md` — Web Panel + App Android):**
+    - **Palette Colori & Design Tokens semantici (modello W3C Design Tokens):** definizione di ruoli semantici
+      Light/Dark (`brand.primary`, `brand.secondary`, `surface.canvas`, `surface.card`, `text.primary`, `text.muted`,
+      `status.success`, `status.warning`, `status.danger`) con verifica contrasto WCAG AA e mappatura 1:1 tra CSS
+      Variables / Angular (`san-martino-user-panel`) e Material 3 `ColorScheme` in Jetpack Compose (`sanmartinoapp`).
+    - **Tipografia, Griglia Spaziature & Elevazioni:** gerarchia tipografica, scala di spacing (`4px` / `8px`),
+      `border-radius`, ombre e breakpoint responsive/mobile.
+    - **Iconografia Unificata:** adozione e mappatura 1:1 di una famiglia coerente tra Web e Android (dimensioni
+      standard
+      `16/20/24px`, spessore uniforme e dizionario semantico delle icone di dominio: cantina, piatto, vino/bevanda,
+      pulsantiera/coda ordini, edizione evento, recensione, moderazione, ruoli staff).
+    - **Contratto Stati UI & Gestione Errori:** pattern condivisi per *Loading (Skeleton vs Spinner)*, *Empty State*,
+      *Toast/Feedback*, modali distruttive, visibilità azioni RBAC e traduzione uniforme degli errori backend **RFC
+      7807 (`application/problem+json`)** comprensivi di `X-Correlation-Id`.
+    - **Audit & Convergenza UI:** rimozione progressiva di colori HEX hardcoded, icone incoerenti e stili duplicati su
+      Web Panel e App Android a favore dei token centralizzati.
+
+---
+
+## 3. Gestione Economica di Piatti, Bevande e Incassi (Business)
 
 - [ ] **Listino prezzi multi-edizione (`menu_items`):**
     - Introduzione del prezzo unitario (`BigDecimal` / `NUMERIC(10,2)` o centesimi interi) per piatti e vini,
@@ -66,7 +109,7 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
 
 ---
 
-## 3. Qualità del Codice & Copertura Test (CI/CD & Portfolio)
+## 4. Qualità del Codice & Copertura Test (CI/CD & Portfolio)
 
 - [ ] **Test Coverage con JaCoCo (`jacoco-maven-plugin`):**
     - Generazione report XML aggregati di copertura test su tutti i moduli (con esclusione dei package generati da
@@ -78,7 +121,7 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
 
 ---
 
-## 4. Provisioning Hardware ESP32 da Browser (IoT)
+## 5. Provisioning Hardware ESP32 da Browser (IoT)
 
 - [ ] **Web Flasher / Configuratore USB nel Pannello Cantina (`Web Serial API`):**
     - Pulsante *"Carica su dispositivo"* nella configurazione Pulsantiera di `san-martino-user-panel` per scrivere via

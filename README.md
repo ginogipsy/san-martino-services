@@ -151,7 +151,8 @@ Repository progettato secondo pratiche production-grade:
 san-martino-services/
 ├── pom.xml                        Parent BOM, versioni centralizzate (${revision}) e plugin
 ├── Dockerfile                     Build multi-stage layered JAR per tutti i 7 microservizi
-├── CLAUDE.md                      Guida architetturale e convenzioni dell'ecosistema
+├── AGENTS.md                      Entrypoint unificato per umani e agenti AI (Progressive Disclosure)
+├── CLAUDE.md                      Symlink di retrocompatibilità verso AGENTS.md
 ├── config/spotbugs-exclude.xml    Filtri di esclusione per analisi statica SpotBugs
 ├── api/                           Contratti OpenAPI 3 (fonte di verità API-first)
 │   ├── audit-api.yaml
@@ -172,10 +173,28 @@ san-martino-services/
 ├── iot/esp32-stand-keypad/        Firmware Arduino/ESP32 e documentazione hardware pulsantiera
 ├── common-observability/          Libreria condivisa (logging AOP, correlation ID, tracing, audit)
 ├── gateway/                       API Gateway MVC + Resilience4j
-├── auth-service/                  BFF / Anti-Corruption Layer stateless OIDC/JWT verso Keycloak
+├── auth-service/                  BFF / Anti-Corruption Layer stateless OIDC/JWT verso Keycloak (Quarkus 3.40 LTS)
 ├── events-service/                Gestione edizioni della festa
 ├── stands-service/                Cantine multi-evento, menu, ricerca, recensioni, ordini & pulsantiera
 ├── saga-orchestrator/             Orchestrazione saghe distribuite + Kafka producer
 ├── notifications-service/         Consumer Kafka + notifiche push FCM
 └── audit-service/                 Consumer Kafka + persistenza e API audit log
 ```
+
+## Indice della Documentazione
+
+- [AGENTS.md](AGENTS.md) — Entrypoint operativo per sviluppatori e agenti AI (regole architetturali e routing
+  documentale)
+- [docs/TODO.md](docs/TODO.md) — Roadmap tecnica, stato migrazione Quarkus 3.40 LTS e backlog evolutivo
+- [docs/QUARKUS_MIGRATION_GUIDE.md](docs/QUARKUS_MIGRATION_GUIDE.md) — Guida architetturale e ADR della migrazione
+  Spring Boot 4 → Quarkus 3.40 LTS
+- [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) — Standard di codice Java 25, DTO/MapStruct, PMD e SpotBugs
+- [docs/VAULT_INTEGRATION.md](docs/VAULT_INTEGRATION.md) — Gestione segreti con HashiCorp Vault (Spring Boot & Quarkus)
+- [docs/observability.md](docs/observability.md) — Logging ECS JSON, Tracing distribuito OTLP (Tempo) e Metriche
+  Prometheus
+- [docs/audit-logging.md](docs/audit-logging.md) — Architettura di Business Audit Logging su Kafka
+- [docs/search-engine.md](docs/search-engine.md) — Motore di ricerca intelligente cantine e piatti (`/v1/stands/search`)
+- [docs/kubernetes.md](docs/kubernetes.md) — Orchestrazione Kubernetes Kustomize (Kind locale e Cloud overlay)
+- [docs/ci-cd.md](docs/ci-cd.md) — Pipeline GitHub Actions, quality gate e generazione documentazione OpenAPI
+- [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md) — Processo Git Flow, Smart Versioning e rilascio artefatti
+

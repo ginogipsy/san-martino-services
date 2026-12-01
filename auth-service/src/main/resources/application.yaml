@@ -44,7 +44,7 @@ quarkus:
         enabled: true
         path: /q/metrics
 
-  # Tracing distribuito OpenTelemetry (protocollo nativo OTLP gRPC su Vert.x verso Tempo :4317)
+  # Tracing distribuito OpenTelemetry (protocollo nativo OTLP gRPC su Vert.x verso Tempo:4317)
   otel:
     service:
       name: auth-service
