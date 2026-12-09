@@ -171,7 +171,8 @@ san-martino-services/
 ├── k8s/                           Manifest Kubernetes Kustomize (base, components, overlays local/cloud)
 ├── scripts/                       Automazione cluster locale Kind (k8s-dev-up.sh / k8s-dev-down.sh)
 ├── iot/esp32-stand-keypad/        Firmware Arduino/ESP32 e documentazione hardware pulsantiera
-├── common-observability/          Libreria condivisa (logging AOP, correlation ID, tracing, audit)
+├── common-observability/          Libreria condivisa Spring Boot (logging AOP, correlation ID, tracing, audit)
+├── common-observability-quarkus/  Libreria condivisa Quarkus 3.40 LTS (interceptor CDI build-time, OTel, metriche, audit)
 ├── gateway/                       API Gateway MVC + Resilience4j
 ├── auth-service/                  BFF / Anti-Corruption Layer stateless OIDC/JWT verso Keycloak (Quarkus 3.40 LTS)
 ├── events-service/                Gestione edizioni della festa

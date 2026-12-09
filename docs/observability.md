@@ -2,12 +2,22 @@
 
 Due pezzi, pensati per funzionare insieme:
 
-1. **`common-observability`** — libreria condivisa dai servizi: aspect AOP per il logging di esecuzione, correlation id in MDC, tracing distribuito (Micrometer Tracing + OpenTelemetry OTLP + JDBC proxy), log strutturati in JSON (ECS), e aspect `@Auditable` per gli eventi di audit di business.
+1. **`common-observability` *(Spring Boot 4)* & `common-observability-quarkus` *(Quarkus 3.40 LTS)*** — librerie gemelle
+   condivise dai microservizi durante lo *Strangler Fig*:
+    - **Spring Boot (`common-observability`):** aspect AOP (`MethodLoggingAspect`, `AuditAspect`), `CorrelationIdFilter`
+      Servlet, Micrometer Tracing + OTLP HTTP (`:4318`), `/actuator/prometheus`.
+    - **Quarkus (`common-observability-quarkus`):** interceptor CDI *build-time* indicizzati con Jandex
+      (`LoggingInterceptor` su `@Logged`/`@Masked`, `AuditInterceptor` su `@Auditable`), `ObservabilityHttpFilter` +
+      `@Provider CorrelationIdClientRequestFilter`, OpenTelemetry OTLP gRPC (`:4317`), `/q/metrics`
+      (`ObservabilityMetricsConfig`) e `/q/health/*`. Stesso namespace di configurazione `sanmartino.observability.*` e
+      stessi campi JSON ECS su Loki (`correlationId`, `operation`, `durationMs`, `outcome`).
 2. **Stack Grafana** nel `docker-compose.yml` e in `k8s/components/observability` — Prometheus (metriche), Loki (log operativi), Promtail/Alloy (spedizione), Tempo (tracing distribuito OTLP), Grafana (UI con data source, correlazioni Log↔Trace e dashboard pre-configurate).
 
 > [!NOTE]
 > Questa guida copre l'**osservabilità tecnica e operativa** (log, metriche Micrometer, tracing distribuito).
-> Per il tracciamento e la persistenza degli **eventi di dominio e audit di business** (utente, azione, risorsa, Kafka, PostgreSQL), consulta la guida dedicata: [docs/audit-logging.md](audit-logging.md).
+> Per gli **eventi di dominio e audit di business** consulta [docs/audit-logging.md](audit-logging.md); per il confronto
+architetturale CDI build-time vs Spring AOP
+consulta [docs/QUARKUS_MIGRATION_GUIDE.md](QUARKUS_MIGRATION_GUIDE.md#7-deep-dive-step-3-common-observability-quarkus-build-time-cdi-vs-spring-aop).
 
 ```
                  ┌──────────────────────────────────────────────────────┐

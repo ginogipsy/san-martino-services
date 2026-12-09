@@ -4,7 +4,6 @@ import com.ginogipsy.sanmartino.auth.api.generated.model.TokenResponse;
 import com.ginogipsy.sanmartino.auth.api.generated.model.UserLookupItem;
 import com.ginogipsy.sanmartino.auth.exception.InvalidCredentialsException;
 import com.ginogipsy.sanmartino.auth.exception.UserConflictException;
-import com.ginogipsy.sanmartino.auth.observability.ObservabilityHeadersFilter;
 import com.ginogipsy.sanmartino.auth.service.AuthService;
 import com.ginogipsy.sanmartino.auth.service.UserService;
 import io.quarkus.test.InjectMock;
@@ -25,6 +24,8 @@ import static org.mockito.Mockito.*;
 @QuarkusTest
 class AuthResourceTest {
 
+    private static final String CORRELATION_ID_HEADER = "X-Correlation-Id";
+
     @InjectMock
     AuthService authService;
 
@@ -42,7 +43,7 @@ class AuthResourceTest {
 
         given()
                 .contentType(ContentType.JSON)
-                .header(ObservabilityHeadersFilter.CORRELATION_ID_HEADER, "corr-quarkus-001")
+                .header(CORRELATION_ID_HEADER, "corr-quarkus-001")
                 .body("""
                         {
                           "username": "mario.rossi",
@@ -53,7 +54,7 @@ class AuthResourceTest {
                 .post("/v1/auth/login")
                 .then()
                 .statusCode(200)
-                .header(ObservabilityHeadersFilter.CORRELATION_ID_HEADER, equalTo("corr-quarkus-001"))
+                .header(CORRELATION_ID_HEADER, equalTo("corr-quarkus-001"))
                 .body("access_token", equalTo("jwt-access-123"))
                 .body("token_type", equalTo("Bearer"))
                 .body("refresh_token", equalTo("jwt-refresh-456"))
@@ -196,7 +197,7 @@ class AuthResourceTest {
                 .then()
                 .statusCode(401)
                 .contentType(containsString("application/problem+json"))
-                .header(ObservabilityHeadersFilter.CORRELATION_ID_HEADER, notNullValue())
+                .header(CORRELATION_ID_HEADER, notNullValue())
                 .body("status", equalTo(401));
     }
 

@@ -21,8 +21,9 @@
     <description>Backend monorepo for the "Le cantine di San Martino" festival app (Arce, FR).</description>
 
     <modules>
-        <!-- Libreria condivisa (aspect di logging, correlation id): niente immagine OCI. -->
+        <!-- Librerie condivise di osservabilità (Spring AOP legacy + Quarkus CDI build-time): niente immagine OCI. -->
         <module>common-observability</module>
+        <module>common-observability-quarkus</module>
         <module>events-service</module>
         <module>stands-service</module>
         <module>gateway</module>
@@ -48,6 +49,7 @@
         <datasource-micrometer.version>2.2.0</datasource-micrometer.version>
         <pmd-plugin.version>3.28.0</pmd-plugin.version>
         <spotbugs-plugin.version>4.10.5.0</spotbugs-plugin.version>
+        <jandex-plugin.version>3.6.0</jandex-plugin.version>
         <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
         <quarkus-vault.version>4.10.0</quarkus-vault.version>
 
@@ -59,10 +61,15 @@
 
     <dependencyManagement>
         <dependencies>
-            <!-- Libreria interna: i servizi la dichiarano senza versione -->
+            <!-- Librerie interne: i servizi le dichiarano senza versione -->
             <dependency>
                 <groupId>${project.groupId}</groupId>
                 <artifactId>common-observability</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>common-observability-quarkus</artifactId>
                 <version>${revision}</version>
             </dependency>
             <dependency>

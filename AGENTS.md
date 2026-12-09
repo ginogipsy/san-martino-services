@@ -89,8 +89,9 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 * `notifications-service` *(Spring Boot → target Step 5)*: consumer Kafka (`sanmartino.saga.events`) + push FCM.
 * `audit-service` *(Spring Boot → target Step 5)*: consumer Kafka (`sanmartino.audit.events`) + persistenza PostgreSQL e
   API `ROLE_ADMIN`.
-* `common-observability` *(Spring AOP → affiancato nello Step 3 da `common-observability-quarkus` su CDI
-  `@InterceptorBinding`)*: logging, MDC, OTLP tracing, metriche e audit.
+* `common-observability-quarkus` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 3)* & `common-observability` *(Spring
+  AOP legacy)*: `@Logged`, `@Masked`, `@Auditable` (`META-INF/jandex.idx`), filtri HTTP/REST Client `X-Correlation-Id`,
+  OTLP tracing, metriche Prometheus (`/q/metrics`) e audit Kafka.
 * `iot/esp32-stand-keypad`: firmware Arduino/ESP32 per pulsantiere fisiche Cassa, Cucina e Consegna (5 display TM1637 +
   10 slot LED/pulsanti).
 

@@ -4,6 +4,9 @@ import com.ginogipsy.sanmartino.auth.api.generated.model.TokenResponse;
 import com.ginogipsy.sanmartino.auth.client.KeycloakOidcTokenClient;
 import com.ginogipsy.sanmartino.auth.config.KeycloakProperties;
 import com.ginogipsy.sanmartino.auth.exception.InvalidCredentialsException;
+import com.ginogipsy.sanmartino.observability.Logged;
+import com.ginogipsy.sanmartino.observability.Masked;
+import com.ginogipsy.sanmartino.observability.audit.Auditable;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
@@ -17,6 +20,7 @@ import org.keycloak.admin.client.Keycloak;
  * <p>Usa il client dichiarativo {@link KeycloakOidcTokenClient} per il flusso token OIDC e
  * il client amministrativo {@link Keycloak} esclusivamente per l'invalidazione globale delle sessioni.
  */
+@Logged
 @ApplicationScoped
 public class AuthService {
 
@@ -45,7 +49,8 @@ public class AuthService {
         return token;
     }
 
-    public TokenResponse login(String username, String password) {
+    @Masked
+    public TokenResponse login(String username, @Masked String password) {
         try {
             TokenResponse token = oidcTokenClient.exchangePassword(
                     properties.realm(),
@@ -71,7 +76,8 @@ public class AuthService {
         }
     }
 
-    public TokenResponse refreshToken(String refreshToken) {
+    @Masked
+    public TokenResponse refreshToken(@Masked String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new IllegalArgumentException("Refresh token obbligatorio");
         }
@@ -91,6 +97,11 @@ public class AuthService {
         }
     }
 
+    @Auditable(
+            action = "AUTH:LOGOUT",
+            resourceId = "#userId",
+            description = "'Revoca sessioni OIDC per utente ' + #userId"
+    )
     public void logoutUser(String userId) {
         if (userId == null || userId.isBlank()) {
             throw new InvalidCredentialsException("Utente non autenticato");

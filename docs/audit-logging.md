@@ -66,7 +66,13 @@ Ogni evento di audit rispetta il seguente schema immutabile (`AuditEvent`):
 
 ## 3. Come Usare `@Auditable` nei Microservizi
 
-I servizi non interagiscono direttamente con Kafka o con `audit-service`. È sufficiente includere `common-observability` e annotare i metodi di business (solitamente nei layer `@Service`).
+I servizi non interagiscono direttamente con Kafka o con `audit-service`:
+
+* **Servizi Spring Boot:** includono `common-observability` (`AuditAspect` runtime + SpEL + `KafkaAuditPublisher`).
+* **Servizi Quarkus 3.40 LTS:** includono `common-observability-quarkus` (`AuditInterceptor` CDI *build-time* con
+  attributi `@Nonbinding`, eseguito a priorità `PLATFORM_BEFORE + 150` **all'esterno** di `@Transactional` per evitare
+  eventi su transazioni annullate, + `AuditExpressionEvaluator` puro Java 25 immune da RCE e wire-compatibile con lo
+  stesso record JSON `AuditEvent`).
 
 ### Esempio Pratico (`StandService.java`)
 

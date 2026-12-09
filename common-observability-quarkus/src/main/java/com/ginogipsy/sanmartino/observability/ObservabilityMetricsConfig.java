@@ -1,4 +1,4 @@
-package com.ginogipsy.sanmartino.auth.observability;
+package com.ginogipsy.sanmartino.observability;
 
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.Tag;
@@ -8,37 +8,34 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.jspecify.annotations.NonNull;
 
 import java.util.List;
 
 /**
- * Configura Micrometer su Quarkus affinche' esponga su {@code /q/metrics} le stesse
- * convenzioni metriche dei servizi Spring Boot durante la convivenza Strangler Fig:
+ * Uniforma le metriche Micrometer esposte su {@code /q/metrics} da tutti i microservizi Quarkus
+ * alle dashboard Grafana dell'ecosistema:
  * <ul>
- *   <li>Tag comune {@code application=auth-service} (usato dal selettore {@code $service} in Grafana);</li>
- *   <li>Bucket istogramma su {@code http.server.requests} per il calcolo di {@code histogram_quantile(0.95, ...)}.</li>
+ *   <li>Tag comune {@code application=<quarkus.application.name>} (compatibile con la variabile {@code $service});</li>
+ *   <li>Bucket istogramma su {@code http.server.requests} per il calcolo dei percentili {@code p95}/{@code p99}.</li>
  * </ul>
  */
 @ApplicationScoped
-public class MetricsConfig {
+public class ObservabilityMetricsConfig {
 
     @Produces
-    // @Singleton richiesto: le lambda/classi final non sono proxiabili
     @Singleton
-    public MeterFilter commonTagsFilter(
-            @ConfigProperty(name = "quarkus.application.name", defaultValue = "auth-service") String appName
+    public MeterFilter commonApplicationTagFilter(
+            @ConfigProperty(name = "quarkus.application.name", defaultValue = "unknown-service") String appName
     ) {
         return MeterFilter.commonTags(List.of(Tag.of("application", appName)));
     }
 
     @Produces
-    // @Singleton richiesto: le lambda/classi final non sono proxiabili
     @Singleton
-    public MeterFilter httpRequestsHistogramFilter() {
+    public MeterFilter httpServerRequestsHistogramFilter() {
         return new MeterFilter() {
             @Override
-            public DistributionStatisticConfig configure(Meter.@NonNull Id id, @NonNull DistributionStatisticConfig config) {
+            public DistributionStatisticConfig configure(Meter.Id id, DistributionStatisticConfig config) {
                 if (id.getName().startsWith("http.server.requests")) {
                     return DistributionStatisticConfig.builder()
                             .percentilesHistogram(true)

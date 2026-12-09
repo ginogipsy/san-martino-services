@@ -3,6 +3,9 @@ package com.ginogipsy.sanmartino.auth.service;
 import com.ginogipsy.sanmartino.auth.api.generated.model.UserLookupItem;
 import com.ginogipsy.sanmartino.auth.config.KeycloakProperties;
 import com.ginogipsy.sanmartino.auth.exception.UserConflictException;
+import com.ginogipsy.sanmartino.observability.Logged;
+import com.ginogipsy.sanmartino.observability.Masked;
+import com.ginogipsy.sanmartino.observability.audit.Auditable;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
@@ -22,6 +25,7 @@ import java.util.List;
  * <p>Isola completamente {@link UserRepresentation} all'interno del boundary del servizio,
  * esponendo solo i modelli generati dal contratto OpenAPI ({@link UserLookupItem}).
  */
+@Logged
 @ApplicationScoped
 public class UserService {
 
@@ -73,10 +77,15 @@ public class UserService {
         }
     }
 
+    @Auditable(
+            action = "AUTH:REGISTER",
+            resourceId = "#username",
+            description = "'Registrazione nuovo utente: ' + #username + ' (' + #email + ')'"
+    )
     public void registerUser(
             String username,
             String email,
-            String password,
+            @Masked String password,
             String firstName,
             String lastName
     ) {

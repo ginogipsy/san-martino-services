@@ -3,6 +3,8 @@ package com.ginogipsy.sanmartino.auth.api;
 import com.ginogipsy.sanmartino.auth.api.generated.model.LoginRequest;
 import com.ginogipsy.sanmartino.auth.api.generated.model.RefreshTokenRequest;
 import com.ginogipsy.sanmartino.auth.api.generated.model.RegisterRequest;
+import com.ginogipsy.sanmartino.observability.Logged;
+import com.ginogipsy.sanmartino.observability.Masked;
 import io.quarkus.security.Authenticated;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.security.PermitAll;
@@ -26,6 +28,7 @@ import jakarta.ws.rs.core.Response;
  */
 @Deprecated(since = "2.2.0", forRemoval = true)
 @Path("/api/auth")
+@Logged
 @ApplicationScoped
 @RunOnVirtualThread
 public class LegacyAuthResource {
@@ -41,6 +44,7 @@ public class LegacyAuthResource {
 
     @POST
     @Path("/login")
+    @Masked
     @PermitAll
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces({MediaType.APPLICATION_JSON, PROBLEM_JSON})
@@ -50,6 +54,7 @@ public class LegacyAuthResource {
 
     @POST
     @Path("/register")
+    @Masked
     @PermitAll
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces({MediaType.APPLICATION_JSON, PROBLEM_JSON})
@@ -59,6 +64,7 @@ public class LegacyAuthResource {
 
     @POST
     @Path("/refresh")
+    @Masked
     @PermitAll
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces({MediaType.APPLICATION_JSON, PROBLEM_JSON})

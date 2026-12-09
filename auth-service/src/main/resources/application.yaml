@@ -69,7 +69,8 @@ quarkus:
       json:
         enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
         log-format: ecs
-        mdc-flat-fields: true
+        mdc:
+          flat-fields: true
         additional-field:
           "service.environment":
             value: ${LOG_ENVIRONMENT:local}
@@ -79,7 +80,8 @@ quarkus:
       json:
         enabled: true
         log-format: ecs
-        mdc-flat-fields: true
+        mdc:
+          flat-fields: true
         additional-field:
           "service.environment":
             value: ${LOG_ENVIRONMENT:local}

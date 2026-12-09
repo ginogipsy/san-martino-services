@@ -5,6 +5,8 @@ import com.ginogipsy.sanmartino.auth.api.generated.model.*;
 import com.ginogipsy.sanmartino.auth.exception.InvalidCredentialsException;
 import com.ginogipsy.sanmartino.auth.service.AuthService;
 import com.ginogipsy.sanmartino.auth.service.UserService;
+import com.ginogipsy.sanmartino.observability.Logged;
+import com.ginogipsy.sanmartino.observability.Masked;
 import io.quarkus.security.Authenticated;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.common.annotation.RunOnVirtualThread;
@@ -29,6 +31,7 @@ import java.util.List;
  * ({@link RunOnVirtualThread}), liberando gli event-loop thread di Eclipse Vert.x.
  */
 @Path("/v1/auth")
+@Logged
 @ApplicationScoped
 @RunOnVirtualThread
 public class AuthResource implements AuthApi {
@@ -66,6 +69,7 @@ public class AuthResource implements AuthApi {
     }
 
     @Override
+    @Masked
     @PermitAll
     public Response login(@Valid @NotNull LoginRequest loginRequest) {
         TokenResponse token = authService.login(loginRequest.getUsername(), loginRequest.getPassword());
@@ -73,6 +77,7 @@ public class AuthResource implements AuthApi {
     }
 
     @Override
+    @Masked
     @PermitAll
     public Response register(@Valid @NotNull RegisterRequest registerRequest) {
         if (registerRequest.getConfirmPassword() != null
@@ -97,6 +102,7 @@ public class AuthResource implements AuthApi {
     }
 
     @Override
+    @Masked
     @PermitAll
     public Response refreshToken(@Valid @NotNull RefreshTokenRequest refreshTokenRequest) {
         TokenResponse token = authService.refreshToken(refreshTokenRequest.getRefreshToken());

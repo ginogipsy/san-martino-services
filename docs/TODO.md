@@ -30,10 +30,14 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       `@RegisterRestClient` (`KeycloakOidcTokenClient`), `@ServerExceptionMapper` RFC 7807, `Dockerfile` multi-stage
       ibrido (`fast-jar` + Spring layered JAR), manifest K8s `quarkus-defaults.yaml` (-50% RAM) e suite `@QuarkusTest`
       (13/13 test verdi, 0 issue PMD/SpotBugs).
-- [ ] **Step 3 — Libreria di Osservabilità & Audit Quarkus (`common-observability-quarkus`):**
-    - Porting di `@Logged`, `@Masked` e `@Auditable` da Spring AOP runtime a **Jakarta CDI `@InterceptorBinding`**
-      build-time (zero reflection), filtri JAX-RS per `X-Correlation-Id`, OpenTelemetry OTLP, Prometheus (`/q/metrics`)
-      e SmallRye Health (`/q/health/*`).
+- [x] **Step 3 — Libreria di Osservabilità & Audit Quarkus (`common-observability-quarkus`):**
+    - Creato il modulo `common-observability-quarkus` indicizzato a build-time con Jandex (`META-INF/jandex.idx`):
+      interceptor CDI `@Logged`/`@Masked` (`LoggingInterceptor`, priorità `100`) e `@Auditable` con `@Nonbinding`
+      (`AuditInterceptor`, priorità `150` esterna a `@Transactional` `200` per zero audit fantasma su rollback),
+      `AuditExpressionEvaluator` puro Java 25 (zero `spring-expression` / zero RCE), `ObservabilityHttpFilter`,
+      `@Provider CorrelationIdClientRequestFilter`, `KafkaCorrelationInterceptor`, `KafkaProducerAuditPublisher` e
+      `ObservabilityMetricsConfig`. Migrato `auth-service` sulla nuova libreria rimuovendo le classi prototipo duplicate
+      (24/24 test verdi tra libreria e `auth-service`, 0 issue PMD/SpotBugs).
 - [ ] **Step 4 — Microservizio CRUD Stateful API-First (`events-service` -> Quarkus 3.40 LTS):**
     - **Hibernate ORM with Panache** (*Repository Pattern* vs *Active Record*), Flyway, **Java 25 Virtual Threads (
       `@RunOnVirtualThread`)**, Quarkus Dev Services / Testcontainers.

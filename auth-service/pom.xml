@@ -42,17 +42,13 @@
     </dependencyManagement>
 
     <dependencies>
-        <!-- Core CDI Build-Time (ArC) + Configurazione YAML -->
+        <!-- Libreria interna condivisa Quarkus: ArC, Config YAML, @Logged/@Auditable CDI, Correlation ID, OTel, Prometheus, Health, JSON ECS -->
         <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-arc</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-config-yaml</artifactId>
+            <groupId>com.ginogipsy.sanmartino</groupId>
+            <artifactId>common-observability-quarkus</artifactId>
         </dependency>
 
-        <!-- Jakarta REST (RESTEasy Reactive su Eclipse Vert.x) + Jackson + Bean Validation -->
+        <!-- Jakarta REST (RESTEasy Reactive + Jackson) + REST Client + Bean Validation -->
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-rest-jackson</artifactId>
@@ -80,24 +76,6 @@
         <dependency>
             <groupId>io.quarkiverse.vault</groupId>
             <artifactId>quarkus-vault</artifactId>
-        </dependency>
-
-        <!-- Osservabilita' Cloud-Native: Health (/q/health/*), Prometheus (/q/metrics), OTel, JSON ECS Logs -->
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-smallrye-health</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-micrometer-registry-prometheus</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-opentelemetry</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-logging-json</artifactId>
         </dependency>
 
         <!-- Test (@QuarkusTest, @InjectMock, REST Assured, @TestSecurity / @JwtSecurity) -->

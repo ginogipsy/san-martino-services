@@ -1,0 +1,18 @@
+quarkus:
+  application:
+    name: observability-test
+  http:
+    test-port: 0
+  otel:
+    sdk:
+      disabled: true
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: DEBUG
+    file:
+      enabled: false
+    console:
+      json:
+        enabled: false
