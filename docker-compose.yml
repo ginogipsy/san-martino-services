@@ -185,9 +185,9 @@ services:
             keycloak.client-secret=${KEYCLOAK_CLIENT_SECRET:-YOUR_CLIENT_SECRET_PLACEHOLDER}
 
         vault kv put secret/events-service \
-            spring.datasource.url=jdbc:postgresql://localhost:5433/events \
-            spring.datasource.username=events \
-            spring.datasource.password=${EVENTS_DB_PASSWORD:-events}
+            quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5433/events \
+            quarkus.datasource.username=events \
+            quarkus.datasource.password=${EVENTS_DB_PASSWORD:-events}
 
         vault kv put secret/gateway \
             EVENTS_URI=http://localhost:8081 \
@@ -284,16 +284,18 @@ services:
     ports:
       - "8081:8081"
     environment:
-      # In container i log escono su stdout: in JSON (ECS) Promtail li raccoglie dal
-      # socket Docker con i campi gia' strutturati, come i file scritti sull'host.
-      LOG_CONSOLE_FORMAT: ecs
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      # Quarkus 3.40 LTS: JSON ECS su stdout per Promtail, Vault HTTP, Tempo OTLP gRPC (:4317)
+      # e override dell'host JDBC sulla rete interna Compose (postgres-events:5432).
+      QUARKUS_LOG_CONSOLE_JSON: "true"
+      QUARKUS_LOG_FILE_ENABLED: "false"
+      QUARKUS_VAULT_URL: http://vault:8200
+      QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN: my-root-token
+      QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4317
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres-events:5432/events
     depends_on:
       vault-init:
         condition: service_completed_successfully
       postgres-events:
-        condition: service_healthy
-      kafka:
         condition: service_healthy
   gateway:
     profiles: ["apps"]

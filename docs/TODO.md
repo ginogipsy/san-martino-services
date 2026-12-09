@@ -38,10 +38,15 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       `@Provider CorrelationIdClientRequestFilter`, `KafkaCorrelationInterceptor`, `KafkaProducerAuditPublisher` e
       `ObservabilityMetricsConfig`. Migrato `auth-service` sulla nuova libreria rimuovendo le classi prototipo duplicate
       (24/24 test verdi tra libreria e `auth-service`, 0 issue PMD/SpotBugs).
-- [ ] **Step 4 — Microservizio CRUD Stateful API-First (`events-service` -> Quarkus 3.40 LTS):**
-    - **Hibernate ORM with Panache** (*Repository Pattern* vs *Active Record*), Flyway, **Java 25 Virtual Threads (
-      `@RunOnVirtualThread`)**, Quarkus Dev Services / Testcontainers.
+- [x] **Step 4 — Microservizio CRUD Stateful API-First (`events-service` -> Quarkus 3.40.1.2 LTS):**
+    - Migrato `events-service` a **Quarkus 3.40.1.2 LTS**: API-First `jaxrs-spec` + `@RunOnVirtualThread`, **Hibernate
+      ORM 7.4 with Panache** (*Repository Pattern* `PanacheRepositoryBase<EventEntity, UUID>` + callback JPA puri
+      `@PrePersist`/`@PreUpdate` al posto di `AuditingEntityListener`), pool Agroal PostgreSQL 17, Flyway 12,
+      validazione dominio `endDate >= startDate` RFC 7807 (`400`), `@Auditable` (`EVENT:CREATE`/`UPDATE`/`DELETE`),
+      Quarkus Dev Services `postgres:17-alpine` in `%test` (9/9 test verdi, 0 issue PMD/SpotBugs), parent Maven root
+      reso **framework-neutral** e manifest K8s/Prometheus/Vault aggiornati (-50% RAM).
 - [ ] **Step 5 — Microservizi Event-Driven su Kafka (`audit-service` & `notifications-service` -> Quarkus 3.40 LTS):**
+  *(Prossimo Step)*
     - **SmallRye Reactive Messaging (`@Incoming`)**, gestione offset/DLQ e push FCM.
 - [ ] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40 LTS):**
     - Query Panache/JPA multi-edizione, concorrenza `StandKeypadService` e sicurezza granulare `@RolesAllowed` +

@@ -1,23 +1,21 @@
 package com.ginogipsy.sanmartino.events.api;
 
-import com.ginogipsy.sanmartino.events.api.generated.model.Event;
-import com.ginogipsy.sanmartino.events.api.generated.model.EventCreate;
-import com.ginogipsy.sanmartino.events.api.generated.model.EventStatus;
-import com.ginogipsy.sanmartino.events.api.generated.model.EventUpdate;
-import com.ginogipsy.sanmartino.events.api.generated.model.LocalizedText;
+import com.ginogipsy.sanmartino.events.api.generated.model.*;
 import com.ginogipsy.sanmartino.events.domain.EventEntity;
-import org.springframework.stereotype.Component;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
-@Component
+@ApplicationScoped
 public class EventMapper {
 
     private final Clock clock;
 
+    @Inject
     public EventMapper(Clock clock) {
         this.clock = clock;
     }
@@ -47,17 +45,17 @@ public class EventMapper {
     }
 
     public Event toApi(EventEntity entity) {
-        LocalizedText description = new LocalizedText(entity.getDescriptionIt(), entity.getDescriptionEn());
-        EventStatus status = computeStatus(entity);
-        Event event = new Event(
-                entity.getId(),
-                entity.getName(),
-                entity.getPlace(),
-                entity.getStartDate(),
-                entity.getEndDate(),
-                description,
-                status
-        );
+        LocalizedText description = new LocalizedText()
+                .it(entity.getDescriptionIt())
+                .en(entity.getDescriptionEn());
+        Event event = new Event()
+                .id(entity.getId())
+                .name(entity.getName())
+                .place(entity.getPlace())
+                .startDate(entity.getStartDate())
+                .endDate(entity.getEndDate())
+                .description(description)
+                .status(computeStatus(entity));
         if (entity.getCreatedAt() != null) {
             event.setCreatedAt(OffsetDateTime.ofInstant(entity.getCreatedAt(), ZoneOffset.UTC));
         }

@@ -42,7 +42,7 @@ public interface QuarkusObservabilityConfig {
         @WithDefault("1s")
         Duration slowThreshold();
 
-        @WithDefault("NotFoundException,InvalidCredentialsException,UserConflictException,IllegalArgumentException,BadRequestException,ForbiddenException,NotAuthorizedException")
+        @WithDefault("NotFoundException,InvalidCredentialsException,ConflictException,ViolationException,IllegalArgumentException,BadRequestException,ForbiddenException,NotAuthorizedException")
         List<String> expectedExceptionSuffixes();
 
         @WithDefault("password,passwd,secret,token,credential,credentials,authorization,apikey,api-key,privatekey,pin,otp")

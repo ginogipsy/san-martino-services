@@ -25,7 +25,7 @@ Monorepo Maven multi-modulo per il backend dell'ecosistema **"Le Cantine di San 
 ```
 gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
   ├─→ auth-service          (Quarkus 3.40 LTS — 100% Stateless BFF / ACL davanti a Keycloak 26 su /v1/auth)
-  ├─→ events-service        (PostgreSQL — edizioni della festa UPCOMING / PAST)
+  ├─→ events-service        (Quarkus 3.40 LTS + PostgreSQL 17 — edizioni della festa UPCOMING / PAST)
   ├─→ stands-service        (PostgreSQL — cantine multi-edizione, menu, ricerca fuzzy,
   │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT)
   ├─→ saga-orchestrator     (PostgreSQL + Kafka producer — creazione evento + cantine con compensazione)
@@ -35,21 +35,24 @@ infra: Keycloak • HashiCorp Vault • Kafka • Grafana / Loki / Prometheus / 
 iot:   esp32-stand-keypad   (Firmware ESP32 per pulsantiere fisiche Cassa / Cucina / Consegna)
 ```
 
-I microservizi Spring Boot condividono **`common-observability`** (logging strutturato AOP `@Logged` / `@Masked`,
-propagazione `X-Correlation-Id`, `X-Trace-Id` e `@Auditable`), mentre i microservizi migrati a **Quarkus 3.40 LTS**
-espongono nativamente probe `/q/health/*`, metriche `/q/metrics`, tracing OTLP gRPC su Vert.x e log JSON ECS compatibili
-con lo stesso stack Grafana/Loki/Tempo/Prometheus.
+I microservizi Quarkus condividono **`common-observability-quarkus`** (interceptor CDI build-time `@Logged` /
+`@Masked` /
+`@Auditable`, filtri `X-Correlation-Id`, probe `/q/health/*`, metriche `/q/metrics`, OTLP gRPC su Vert.x e log JSON
+ECS),
+affiancato da **`common-observability`** per i moduli Spring Boot residui.
 
 ## Stato dei Moduli
 
-- ✅ `common-observability` — libreria AOP di logging, correlation ID, tracing OTLP e `@Auditable` (prossimo Step 3:
-  `common-observability-quarkus` con interceptor CDI build-time)
+- ✅ `common-observability-quarkus` & `common-observability` — librerie condivise di logging ECS, correlation ID, tracing
+  OTLP, metriche Prometheus e `@Auditable` (Quarkus CDI build-time Jandex + Spring AOP legacy)
 - ✅ `gateway` — routing centralizzato (`/v1/**`), circuit breaker/timeout Resilience4j, fallback e public config da
   Vault
-- ✅ `auth-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 2 completato): BFF / Anti-Corruption Layer **100%
-  stateless** API-First (`api/auth-api.yaml` su `/v1/auth` + alias `/api/auth`), Java 25 Virtual Threads
-  (`@RunOnVirtualThread`), OIDC/JWT con Keycloak 26, Vault KV/K8s Auth ed errori RFC 7807 (`@ServerExceptionMapper`)
-- ✅ `events-service` — CRUD edizioni della festa (`2014`–`2026`) con stato dinamico `UPCOMING` / `PAST`
+- ✅ `auth-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 2): BFF / Anti-Corruption Layer **100% stateless**
+  API-First (`api/auth-api.yaml` su `/v1/auth` + alias `/api/auth`), `@RunOnVirtualThread`, OIDC/JWT Keycloak 26, Vault
+  ed errori RFC 7807
+- ✅ `events-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 4): CRUD API-First edizioni (`2014`–`2026`, `UPCOMING` /
+  `PAST`), Hibernate ORM Panache (`PanacheRepositoryBase`), Agroal PostgreSQL 17, Flyway 12, `@RunOnVirtualThread`,
+  `@Auditable` ed errori RFC 7807
 - ✅ `stands-service` — cantine multi-evento (`stand_event_participations`), menu per edizione e continuità storica delle
   recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione recensioni, preferiti, gestione staff e
   coda ordini per pulsantiera a 3 postazioni (`CASHIER`, `KITCHEN`, `DELIVERY`)

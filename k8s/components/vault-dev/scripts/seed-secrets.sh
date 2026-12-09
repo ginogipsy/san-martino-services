@@ -27,9 +27,9 @@ vault kv put secret/auth-service \
 # diventa confidential, il valore va messo nel Secret keycloak-client.
 
 vault kv put secret/events-service \
-    spring.datasource.url=jdbc:postgresql://postgres-events:5432/events \
-    spring.datasource.username=events \
-    spring.datasource.password="$EVENTS_DB_PASSWORD"
+    quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-events:5432/events \
+    quarkus.datasource.username=events \
+    quarkus.datasource.password="$EVENTS_DB_PASSWORD"
 
 vault kv put secret/stands-service \
     spring.datasource.url=jdbc:postgresql://postgres-stands:5432/stands \

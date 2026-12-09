@@ -81,8 +81,9 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 * `auth-service` *(**Quarkus 3.40.1.2 LTS** — migrato)*: BFF / Anti-Corruption Layer **100% stateless** API-First
   (`api/auth-api.yaml` su `/v1/auth` + adapter legacy `/api/auth`), `@RunOnVirtualThread`, `quarkus-oidc`,
   `quarkus-vault`, `@RegisterRestClient` verso Keycloak 26.
-* `events-service` *(Spring Boot → target Step 4)*: edizioni della festa (`UPCOMING` / `PAST`) e seed storico
-  (PostgreSQL).
+* `events-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 4)*: CRUD API-First edizioni della festa
+  (`UPCOMING` /
+  `PAST`), Hibernate ORM Panache (`PanacheRepositoryBase`), Agroal PostgreSQL 17, Flyway 12, `@RunOnVirtualThread`.
 * `stands-service` *(Spring Boot → target Step 6)*: cantine multi-edizione, menu storici, ricerca intelligente,
   moderazione recensioni, preferiti, permessi staff e coda ordini per pulsantiera IoT a 3 postazioni (PostgreSQL).
 * `saga-orchestrator` *(Spring Boot → target Step 7)*: orchestrazione saghe distribuite con eventi Kafka (PostgreSQL).
@@ -97,16 +98,17 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 
 ```bash
 docker compose up -d                                        # Avvia infra locale (Vault, Postgres, Kafka, Keycloak, LGTM)
-./mvnw -pl auth-service quarkus:dev                         # Avvia un servizio Quarkus in live-coding dev mode (:8085)
+./mvnw -pl events-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8085)
 ./mvnw clean verify                                         # Build, test e analisi statica dell'intero reactor
 ./mvnw -pl :<module> -am test pmd:check spotbugs:check      # Verifica rapida singolo modulo + quality gate
 docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev .
 ./scripts/k8s-dev-up.sh                                     # Cluster locale Kind completo (sanmartino.local)
 ```
 
-* **Gotchas Backend:** i servizi Spring richiedono Vault attivo (`spring.config.import: vault://`); in Docker Compose
-  locale il client Keycloak `admin-cli-wrapper` è *confidential* (`YOUR_CLIENT_SECRET_PLACEHOLDER`), mentre in K8s è
-  patchato via Kustomize; in `%test` Quarkus usa `quarkus.http.test-port: 0` per non collidere con `:8081`.
+* **Gotchas Backend:** il `pom.xml` root è **framework-neutral** (nessun `<parent>spring-boot-starter-parent</parent>`,
+  così `quarkus-bom` nei figli vince su `spring-boot-dependencies`); i servizi Spring richiedono Vault attivo
+  (`spring.config.import: vault://`), mentre i test `@QuarkusTest` sono autonomi (Dev Services `postgres:17-alpine` +
+  `quarkus.http.test-port: 0`).
 
 ### Web User Panel (`san-martino-user-panel`) & Android App (`sanmartinoapp`)
 

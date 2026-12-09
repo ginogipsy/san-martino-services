@@ -1,5 +1,5 @@
-# events-service — edizioni della festa ed eventi.
-# Sicurezza, probe, risorse e configurazione comuni: ../spring-boot-defaults.yaml
+# events-service — edizioni della festa ed eventi su Quarkus 3.40 LTS (Panache + PostgreSQL 17).
+# Sicurezza, probe (/q/health/*), metriche (/q/metrics) e risorse (-50% RAM): ../quarkus-defaults.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -12,6 +12,7 @@ metadata:
   labels:
     app.kubernetes.io/name: events-service
     app.kubernetes.io/component: backend
+    app.kubernetes.io/runtime: quarkus
 spec:
   replicas: 1
   selector:
@@ -22,6 +23,7 @@ spec:
       labels:
         app.kubernetes.io/name: events-service
         app.kubernetes.io/component: backend
+        app.kubernetes.io/runtime: quarkus
       annotations:
         prometheus.io/port: "8081"
     spec:

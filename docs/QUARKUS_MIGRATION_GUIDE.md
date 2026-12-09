@@ -181,3 +181,18 @@ né l'App Android hanno dovuto modificare una singola riga di codice.
 | **Propagazione `X-Correlation-Id`** | `OncePerRequestFilter` + `ClientHttpRequestInterceptor` manuale           | `@ServerRequestFilter(preMatching=true)` + `@Provider ClientRequestFilter` automatico su tutti i `@RegisterRestClient` + `KafkaCorrelationInterceptor` |
 | **Dipendenze Kafka**                | Auto-config condizionale `@ConditionalOnClass`                            | `<optional>true</optional>` + `@DefaultBean NoOpAuditPublisher` (zero socket/dipendenze Kafka sui servizi HTTP stateless come `auth-service`)          |
 
+---
+
+## 8. Deep-Dive Step 4: `events-service` (Panache Repository, Virtual Threads + JDBC & Parent POM Neutrale)
+
+| Aspetto                      | Prima (Spring Boot 4.0.6)                                                   | Dopo (Quarkus 3.40.1.2 LTS)                                                                                                              |
+|:-----------------------------|:----------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|
+| **Pattern di Persistenza**   | `JpaRepository` (proxy dinamici JDK a runtime)                              | **Panache Repository Pattern** (`PanacheRepositoryBase<EventEntity, UUID>` generato a *build-time*; `EventEntity` resta JPA pura)        |
+| **Auditing Timestamp DB**    | `@EnableJpaAuditing` + `AuditingEntityListener` (reflection Spring Aspects) | Callback standard Jakarta Persistence `@PrePersist` / `@PreUpdate` (zero dipendenze framework sull'entità)                               |
+| **Transazioni & Round-trip** | `@Transactional(readOnly=true)` su `SELECT`; `existsById` + `deleteById`    | `SELECT` scalari in auto-commit Agroal (zero `BEGIN`/`COMMIT` JTA); `deleteById(id)` booleano in **1 solo round-trip SQL**               |
+| **Concorrenza I/O JDBC**     | Thread di piattaforma Tomcat (`200` worker thread OS da ~1 MB ciascuno)     | **`@RunOnVirtualThread`** su Java 25 LTS (JEP 491 senza pinning su `synchronized`/JDBC; event-loop Vert.x mai bloccato)                  |
+| **Test di Integrazione DB**  | `@SpringBootTest` + `@Testcontainers` boilerplate + Vault obbligatorio      | `@QuarkusTest` + **Quarkus Dev Services** (`postgres:17-alpine` automatico quando `jdbc.url` è omesso in `%test`, zero dipendenza Vault) |
+| **Parent POM Monorepo**      | `<parent>spring-boot-starter-parent</parent>` (sovrascriveva i BOM figli!)  | Parent root **framework-neutral** con `spring-boot-dependencies` `<scope>import</scope>`: `quarkus-bom` (Hibernate 7.4, Flyway 12) vince |
+| **Superficie Runtime**       | `springdoc-openapi-starter-webmvc-ui` esposto nel container                 | Rimosso Swagger UI a runtime (fonte unica: docs statiche Redocly in `docs/api/`); K8s `runtime: quarkus` con **-50% RAM**                |
+
+

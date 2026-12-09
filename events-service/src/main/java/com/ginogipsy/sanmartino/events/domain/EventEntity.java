@@ -1,21 +1,20 @@
 package com.ginogipsy.sanmartino.events.domain;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
+import jakarta.persistence.*;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
+/**
+ * Entita' JPA pura rappresentante un'edizione della festa "Le Cantine di San Martino".
+ *
+ * <p>Adotta il <b>Repository Pattern</b> di Hibernate ORM with Panache invece di {@code PanacheEntity}:
+ * l'entita' resta disaccoppiata dalle API statiche di persistenza e usa i callback standard
+ * Jakarta Persistence ({@link PrePersist}, {@link PreUpdate}) al posto di {@code AuditingEntityListener} di Spring Data.
+ */
 @Entity
 @Table(name = "events")
-@EntityListeners(AuditingEntityListener.class)
 public class EventEntity {
 
     @Id
@@ -40,16 +39,14 @@ public class EventEntity {
     @Column(name = "description_en", nullable = false, columnDefinition = "text")
     private String descriptionEn;
 
-    @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     protected EventEntity() {
-        // JPA
+        // Costruttore richiesto da Jakarta Persistence
     }
 
     public EventEntity(
@@ -70,27 +67,81 @@ public class EventEntity {
         this.descriptionEn = descriptionEn;
     }
 
-    public UUID getId() { return id; }
-    public void setId(UUID id) { this.id = id; }
+    @PrePersist
+    void onCreate() {
+        Instant now = Instant.now();
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+    }
 
-    public String getName() { return name; }
-    public void setName(String name) { this.name = name; }
+    @PreUpdate
+    void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
 
-    public String getPlace() { return place; }
-    public void setPlace(String place) { this.place = place; }
+    public UUID getId() {
+        return id;
+    }
 
-    public LocalDate getStartDate() { return startDate; }
-    public void setStartDate(LocalDate startDate) { this.startDate = startDate; }
+    public void setId(UUID id) {
+        this.id = id;
+    }
 
-    public LocalDate getEndDate() { return endDate; }
-    public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
+    public String getName() {
+        return name;
+    }
 
-    public String getDescriptionIt() { return descriptionIt; }
-    public void setDescriptionIt(String descriptionIt) { this.descriptionIt = descriptionIt; }
+    public void setName(String name) {
+        this.name = name;
+    }
 
-    public String getDescriptionEn() { return descriptionEn; }
-    public void setDescriptionEn(String descriptionEn) { this.descriptionEn = descriptionEn; }
+    public String getPlace() {
+        return place;
+    }
 
-    public Instant getCreatedAt() { return createdAt; }
-    public Instant getUpdatedAt() { return updatedAt; }
+    public void setPlace(String place) {
+        this.place = place;
+    }
+
+    public LocalDate getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+    }
+
+    public String getDescriptionIt() {
+        return descriptionIt;
+    }
+
+    public void setDescriptionIt(String descriptionIt) {
+        this.descriptionIt = descriptionIt;
+    }
+
+    public String getDescriptionEn() {
+        return descriptionEn;
+    }
+
+    public void setDescriptionEn(String descriptionEn) {
+        this.descriptionEn = descriptionEn;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
 }

@@ -1,98 +1,141 @@
-spring:
+quarkus:
   application:
     name: events-service
-  config:
-    import: vault://
+  http:
+    port: ${EVENTS_PORT:8081}
+
+  # Datasource PostgreSQL 17 (pool Agroal ad alte prestazioni + readiness probe automatica su /q/health/ready)
   datasource:
-    url: ${EVENTS_DB_URL} # Verrà da Vault o variabile d'ambiente
-    username: ${EVENTS_DB_USER} # Verrà da Vault o variabile d'ambiente
-    password: ${EVENTS_DB_PASSWORD} # Verrà da Vault o variabile d'ambiente
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC
+    db-kind: postgresql
+
+  # Hibernate ORM with Panache: nessun "open-in-view", validazione rigorosa dello schema governato da Flyway
+  hibernate-orm:
+    database:
+      generation: validate
+    jdbc:
+      timezone: UTC
+
+  # Migrazioni schema e seed storico delle edizioni ("Le Cantine di San Martino" Arce)
   flyway:
-    enabled: true
-    locations: classpath:db/migration
+    migrate-at-start: true
     baseline-on-migrate: true
-  cloud:
-    vault:
-      host: localhost
-      port: 8200
-      scheme: http
-      authentication: TOKEN
-      token: my-root-token # ATTENZIONE: Non hardcodare in produzione! Usare variabili d'ambiente o altri metodi sicuri.
-      kv:
-        enabled: true
-        backend: secret
-        default-context: events-service
+    locations: db/migration
 
-server:
-  port: ${EVENTS_PORT:8081}
-
-management:
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  opentelemetry:
-    tracing:
-      export:
-        otlp:
-          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  metrics:
-    tags:
-      # Label comune a tutte le metriche: in Prometheus/Grafana distingue i servizi
-      # anche quando la stessa query aggrega piu' job.
-      application: ${spring.application.name}
-    distribution:
-      # Buckets sul timer delle richieste HTTP: senza istogramma Prometheus non puo'
-      # calcolare i quantili (il timer esporterebbe solo count, sum e max).
-      percentiles-histogram:
-        http.server.requests: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
-  endpoint:
+  # Vault: nessun DevService automatico; disabilita health check Vault per non legare la readiness del pod a riavvii di Vault
+  vault:
+    devservices:
+      enabled: false
     health:
-      show-details: when-authorized
+      enabled: false
 
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
-  api-docs:
-    path: /v3/api-docs
+  # Metriche Prometheus (/q/metrics) con tag `application=events-service` e bucket istogramma da common-observability-quarkus
+  micrometer:
+    enabled: true
+    binder:
+      http-server:
+        enabled: true
+      jvm: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+        path: /q/metrics
 
-# --- Logging & observability ---------------------------------------------
-# L'aspect di logging (parametri, durata, esiti) e il correlation id arrivano da
-# common-observability, con i default della libreria. Le property configurabili
-# sono `sanmartino.observability.*`, documentate in docs/observability.md.
-logging:
-  level:
-    root: INFO
-    com.ginogipsy.sanmartino: DEBUG
-  # TraceId, SpanId e correlationId anche sulla console, dove il formato non e' JSON.
-  pattern:
-    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  # File di log per servizio: e' la sorgente che Promtail spedisce a Loki.
-  # LOG_DIR e' relativo alla working directory del processo (IntelliJ usa la
-  # cartella del modulo, `mvnw spring-boot:run` la stessa).
-  file:
-    name: ${LOG_DIR:./logs}/${spring.application.name}.log
-  structured:
-    format:
-      # Console leggibile in sviluppo; con LOG_CONSOLE_FORMAT=ecs diventa JSON,
-      # utile quando il servizio gira in container e i log escono su stdout.
-      console: ${LOG_CONSOLE_FORMAT:}
-      # Elastic Common Schema: JSON con `log.level`, `service.name`, `message` e
-      # le chiavi MDC (correlationId, operation, durationMs, outcome) come campi.
-      file: ecs
-    ecs:
-      service:
-        name: ${spring.application.name}
-        version: ${LOG_SERVICE_VERSION:0.0.1}
-        environment: ${LOG_ENVIRONMENT:local}
+  # Tracing distribuito OpenTelemetry (protocollo nativo OTLP gRPC su Vert.x verso Tempo:4317)
+  otel:
+    service:
+      name: events-service
+    traces:
+      sampler:
+        ~: traceidratio
+        arg: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    exporter:
+      otlp:
+        traces:
+          protocol: grpc
+          endpoint: ${QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4317}
+
+  # Logging strutturato ECS JSON (compatibile con Promtail, Grafana Alloy e Loki)
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: ${SANMARTINO_LOG_LEVEL:DEBUG}
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [events-service,%X{traceId},%X{spanId},%X{correlationId}] (%t) %s%e%n"
+      json:
+        enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+    file:
+      enabled: ${QUARKUS_LOG_FILE_ENABLED:true}
+      path: ${LOG_DIR:./logs}/events-service.log
+      json:
+        enabled: true
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+
+# --- Profili Quarkus (%dev, %prod, %test) -----------------------------------
+# NB: `quarkus.datasource.jdbc.url` e' definito solo in %dev e %prod (e sovrascritto
+# dai secret KV di Vault `secret/events-service`). In %test resta volutamente non
+# impostato cosi' Quarkus Dev Services avvia automaticamente un container PostgreSQL 17
+# isolato (Testcontainers) senza richiedere Vault o DB esterni attivi.
+"%dev":
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${EVENTS_DB_USER:events}
+      password: ${EVENTS_DB_PASSWORD:events}
+      jdbc:
+        url: ${EVENTS_DB_URL:jdbc:postgresql://localhost:5433/events}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: events-service
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${EVENTS_DB_USER:events}
+      password: ${EVENTS_DB_PASSWORD:events}
+      jdbc:
+        url: ${EVENTS_DB_URL:jdbc:postgresql://postgres-events:5432/events}
+    log:
+      console:
+        json:
+          enabled: ${QUARKUS_LOG_CONSOLE_JSON:true}
+      file:
+        enabled: ${QUARKUS_LOG_FILE_ENABLED:false}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: events-service
+
+"%test":
+  quarkus:
+    http:
+      test-port: 0
+    datasource:
+      devservices:
+        enabled: true
+        image-name: postgres:17-alpine
+    otel:
+      sdk:
+        disabled: true
+    log:
+      file:
+        enabled: false
+      console:
+        json:
+          enabled: false

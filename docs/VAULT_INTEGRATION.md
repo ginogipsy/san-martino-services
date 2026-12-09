@@ -86,11 +86,11 @@ vault kv put secret/auth-service \
     keycloak.client-id=admin-cli-wrapper \
     keycloak.client-secret=YOUR_CLIENT_SECRET_PLACEHOLDER
 
-# --- events-service ---
+# --- events-service (Quarkus 3.40 LTS — Agroal PostgreSQL 17) ---
 vault kv put secret/events-service \
-    spring.datasource.url=jdbc:postgresql://localhost:5433/events \
-    spring.datasource.username=events \
-    spring.datasource.password=events
+    quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5433/events \
+    quarkus.datasource.username=events \
+    quarkus.datasource.password=events
 
 # --- gateway ---
 vault kv put secret/gateway \
