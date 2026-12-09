@@ -1,17 +1,22 @@
 package com.ginogipsy.sanmartino.notifications.push;
 
+import java.util.Map;
+
 public interface PushNotificationSender {
 
     /**
-     * Invia una notifica push a un topic FCM (es. "all-users", "stand-owners")
-     * o a uno specifico device token. Per ora il topic e' l'astrazione che
-     * useremo per il broadcast (Android client subscribe al topic).
+     * Invia una notifica push a un topic FCM (es. {@code "all-users"}, {@code "stand-owners"}).
      */
     void sendToTopic(String topic, PushMessage message);
 
-    record PushMessage(String title, String body, java.util.Map<String, String> data) {
+    record PushMessage(String title, String body, Map<String, String> data) {
+
+        public PushMessage {
+            data = data != null ? Map.copyOf(data) : Map.of();
+        }
+
         public PushMessage(String title, String body) {
-            this(title, body, java.util.Map.of());
+            this(title, body, Map.of());
         }
     }
 }

@@ -8,6 +8,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -48,18 +50,21 @@ public class AuditLogEntity {
     private Map<String, Object> metadata;
 
     public AuditLogEntity() {
+        // Costruttore no-arg richiesto da Jakarta Persistence
     }
 
-    public AuditLogEntity(String id,
-                          String serviceId,
-                          String action,
-                          String userId,
-                          String username,
-                          String resourceId,
-                          String description,
-                          String correlationId,
-                          Instant timestamp,
-                          Map<String, Object> metadata) {
+    public AuditLogEntity(
+            String id,
+            String serviceId,
+            String action,
+            String userId,
+            String username,
+            String resourceId,
+            String description,
+            String correlationId,
+            Instant timestamp,
+            Map<String, Object> metadata
+    ) {
         this.id = id;
         this.serviceId = serviceId;
         this.action = action;
@@ -69,7 +74,7 @@ public class AuditLogEntity {
         this.description = description;
         this.correlationId = correlationId;
         this.timestamp = timestamp;
-        this.metadata = metadata;
+        this.metadata = metadata != null ? new LinkedHashMap<>(metadata) : null;
     }
 
     public String getId() {
@@ -145,17 +150,21 @@ public class AuditLogEntity {
     }
 
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return metadata != null ? Collections.unmodifiableMap(metadata) : null;
     }
 
     public void setMetadata(Map<String, Object> metadata) {
-        this.metadata = metadata;
+        this.metadata = metadata != null ? new LinkedHashMap<>(metadata) : null;
     }
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof AuditLogEntity that)) return false;
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof AuditLogEntity that)) {
+            return false;
+        }
         return Objects.equals(id, that.id);
     }
 

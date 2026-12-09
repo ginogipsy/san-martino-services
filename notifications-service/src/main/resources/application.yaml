@@ -1,91 +1,145 @@
-spring:
+quarkus:
   application:
     name: notifications-service
-  config:
-    import: vault://
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP} # Verrà da Vault o variabile d'ambiente
-    listener:
-      observation-enabled: true
-    consumer:
-      group-id: notifications-service
-      auto-offset-reset: earliest
-      # Deserializers configurati in KafkaConsumerConfig per usare l'ObjectMapper
-      # di Spring (con JavaTimeModule) e wrappare in ErrorHandlingDeserializer.
-  cloud:
-    vault:
-      host: localhost
-      port: 8200
-      scheme: http
-      authentication: TOKEN
-      token: my-root-token # ATTENZIONE: Non hardcodare in produzione! Usare variabili d'ambiente o altri metodi sicuri.
-      kv:
+  http:
+    port: ${NOTIFICATIONS_PORT:8084}
+
+  # Vault: nessun DevService automatico; readiness del pod non legata a riavvii transitori di Vault
+  vault:
+    devservices:
+      enabled: false
+    health:
+      enabled: false
+
+  # Metriche Prometheus (/q/metrics) con tag `application=notifications-service` da common-observability-quarkus
+  micrometer:
+    enabled: true
+    binder:
+      http-server:
         enabled: true
-        backend: secret
-        default-context: notifications-service
+      kafka:
+        enabled: true
+      jvm: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+        path: /q/metrics
 
-server:
-  port: ${NOTIFICATIONS_PORT:8084}
+  # Tracing distribuito OpenTelemetry (OTLP gRPC nativo su Vert.x verso Tempo:4317)
+  otel:
+    service:
+      name: notifications-service
+    traces:
+      sampler:
+        ~: traceidratio
+        arg: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    exporter:
+      otlp:
+        traces:
+          protocol: grpc
+          endpoint: ${QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4317}
 
+  # Logging strutturato ECS JSON (compatibile con Promtail, Grafana Alloy e Loki)
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: ${SANMARTINO_LOG_LEVEL:DEBUG}
+      "org.apache.kafka":
+        level: WARN
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [notifications-service,%X{traceId},%X{spanId},%X{correlationId}] (%t) %s%e%n"
+      json:
+        enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+    file:
+      enabled: ${QUARKUS_LOG_FILE_ENABLED:true}
+      path: ${LOG_DIR:./logs}/notifications-service.log
+      json:
+        enabled: true
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+
+# Push notifications Firebase Cloud Messaging (spento di default: usa LoggingPushNotificationSender)
 sanmartino:
-  kafka:
-    topics:
-      saga-events: sanmartino.saga.events
   fcm:
-    enabled: false
-    credentials-path: ${FCM_CREDENTIALS} # Verrà da Vault o variabile d'ambiente
+    enabled: ${SANMARTINO_FCM_ENABLED:false}
 
-management:
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  opentelemetry:
-    tracing:
-      export:
-        otlp:
-          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  metrics:
-    tags:
-      # Label comune a tutte le metriche: in Prometheus/Grafana distingue i servizi
-      # anche quando la stessa query aggrega piu' job.
-      application: ${spring.application.name}
-    distribution:
-      # Buckets sul timer delle richieste HTTP: senza istogramma Prometheus non puo'
-      # calcolare i quantili (il timer esporterebbe solo count, sum e max).
-      percentiles-histogram:
-        http.server.requests: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
+# SmallRye Reactive Messaging — Consumer Kafka con commit throttled At-Least-Once e Dead-Letter Queue
+mp:
+  messaging:
+    incoming:
+      saga-events:
+        connector: smallrye-kafka
+        topic: ${SANMARTINO_KAFKA_SAGA_TOPIC:sanmartino.saga.events}
+        group:
+          id: notifications-service
+        auto:
+          offset:
+            reset: earliest
+        key:
+          deserializer: org.apache.kafka.common.serialization.StringDeserializer
+        value:
+          deserializer: org.apache.kafka.common.serialization.StringDeserializer
+        commit-strategy: throttled
+        failure-strategy: dead-letter-queue
+        dead-letter-queue:
+          topic: ${SANMARTINO_KAFKA_SAGA_DLQ_TOPIC:sanmartino.saga.events.dlq}
+          key:
+            serializer: org.apache.kafka.common.serialization.StringSerializer
+          value:
+            serializer: org.apache.kafka.common.serialization.StringSerializer
 
-# --- Logging & observability ---------------------------------------------
-# L'aspect di logging (parametri, durata, esiti) e il correlation id arrivano da
-# common-observability, con i default della libreria. Le property configurabili
-# sono `sanmartino.observability.*`, documentate in docs/observability.md.
-logging:
-  level:
-    root: INFO
-    com.ginogipsy.sanmartino: DEBUG
-    org.apache.kafka: WARN
-  # TraceId, SpanId e correlationId anche sulla console, dove il formato non e' JSON.
-  pattern:
-    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  # File di log per servizio: e' la sorgente che Promtail spedisce a Loki.
-  # LOG_DIR e' relativo alla working directory del processo (IntelliJ usa la
-  # cartella del modulo, `mvnw spring-boot:run` la stessa).
-  file:
-    name: ${LOG_DIR:./logs}/${spring.application.name}.log
-  structured:
-    format:
-      # Console leggibile in sviluppo; con LOG_CONSOLE_FORMAT=ecs diventa JSON,
-      # utile quando il servizio gira in container e i log escono su stdout.
-      console: ${LOG_CONSOLE_FORMAT:}
-      # Elastic Common Schema: JSON con `log.level`, `service.name`, `message` e
-      # le chiavi MDC (correlationId, operation, durationMs, outcome) come campi.
-      file: ecs
-    ecs:
-      service:
-        name: ${spring.application.name}
-        version: ${LOG_SERVICE_VERSION:0.0.1}
-        environment: ${LOG_ENVIRONMENT:local}
+# --- Profili Quarkus (%dev, %prod, %test) -----------------------------------
+# NB: `kafka.bootstrap.servers` e' definito solo in %dev e %prod (e sovrascritto da Vault
+# `secret/notifications-service`). In %test resta omesso per attivare automaticamente il
+# broker effimero di Quarkus Dev Services / KafkaCompanionResource senza Vault attivo.
+"%dev":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  quarkus:
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: notifications-service
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP:kafka:9092}
+  quarkus:
+    log:
+      console:
+        json:
+          enabled: ${QUARKUS_LOG_CONSOLE_JSON:true}
+      file:
+        enabled: ${QUARKUS_LOG_FILE_ENABLED:false}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: notifications-service
+
+"%test":
+  quarkus:
+    http:
+      test-port: 0
+    otel:
+      sdk:
+        disabled: true
+    log:
+      file:
+        enabled: false
+      console:
+        json:
+          enabled: false

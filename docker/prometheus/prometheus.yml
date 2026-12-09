@@ -39,7 +39,7 @@ scrape_configs:
       - targets: ['host.docker.internal:8083']
 
   - job_name: notifications-service
-    metrics_path: /actuator/prometheus
+    metrics_path: /q/metrics
     static_configs:
       - targets: ['host.docker.internal:8084']
 
@@ -49,7 +49,7 @@ scrape_configs:
       - targets: ['host.docker.internal:8085']
 
   - job_name: audit-service
-    metrics_path: /actuator/prometheus
+    metrics_path: /q/metrics
     static_configs:
       - targets: ['host.docker.internal:8086']
 

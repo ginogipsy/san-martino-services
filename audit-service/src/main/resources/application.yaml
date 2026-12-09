@@ -1,101 +1,195 @@
-spring:
+quarkus:
   application:
     name: audit-service
-  config:
-    import: vault://
+  http:
+    port: ${AUDIT_PORT:8086}
+    auth:
+      # Autenticazione lazy: consente ai @ServerExceptionMapper di produrre risposte
+      # RFC 7807 `application/problem+json` su 401/403 e lascia liberi /q/health/* e /q/metrics.
+      proactive: false
+
+  # Validazione JWT / OIDC lato Resource Server verso Keycloak (ruoli normalizzati da KeycloakRoleAugmentor)
+  oidc:
+    auth-server-url: ${KEYCLOAK_ISSUER_URI:http://localhost:9080/realms/san-martino}
+    application-type: service
+    roles:
+      role-claim-path: realm_access/roles
+
+  keycloak:
+    devservices:
+      enabled: false
+
+  # Datasource PostgreSQL 17 (pool Agroal + readiness probe automatica su /q/health/ready)
   datasource:
-    url: ${AUDIT_DB_URL:jdbc:postgresql://localhost:5438/audit}
-    username: ${AUDIT_DB_USER:audit}
-    password: ${AUDIT_DB_PASSWORD:audit}
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC
+    db-kind: postgresql
+
+  # Hibernate ORM 7.4 with Panache: validazione schema Flyway e supporto nativo colonne JSONB
+  hibernate-orm:
+    schema-management:
+      strategy: validate
+    mapping:
+      format:
+        global: ignore
+    jdbc:
+      timezone: UTC
+
+  # Migrazione schema tabella `audit_logs` + indici B-Tree e JSONB
   flyway:
-    enabled: true
-    locations: classpath:db/migration
+    migrate-at-start: true
     baseline-on-migrate: true
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    listener:
-      observation-enabled: true
-    consumer:
-      group-id: audit-service
-      auto-offset-reset: earliest
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-      properties:
-        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
-        spring.json.trusted.packages: "*"
-        spring.json.value.default.type: com.ginogipsy.sanmartino.observability.audit.AuditEvent
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:9080/realms/san-martino}
-          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:9080/realms/san-martino/protocol/openid-connect/certs}
-  cloud:
-    vault:
-      host: ${VAULT_HOST:localhost}
-      port: ${VAULT_PORT:8200}
-      scheme: ${VAULT_SCHEME:http}
-      authentication: TOKEN
-      token: ${VAULT_TOKEN:my-root-token}
-      kv:
-        enabled: true
-        backend: secret
-        default-context: audit-service
+    locations: db/migration
 
-server:
-  port: ${AUDIT_PORT:8086}
-
-sanmartino:
-  observability:
-    audit:
-      topic: sanmartino.audit.events
-
-management:
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  opentelemetry:
-    tracing:
-      export:
-        otlp:
-          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  metrics:
-    tags:
-      application: ${spring.application.name}
-    distribution:
-      percentiles-histogram:
-        http.server.requests: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
-  endpoint:
+  # Vault: nessun DevService automatico; readiness del pod non legata a riavvii di Vault
+  vault:
+    devservices:
+      enabled: false
     health:
-      show-details: when-authorized
+      enabled: false
 
-# --- Logging & observability ---------------------------------------------
-logging:
-  level:
-    root: INFO
-    com.ginogipsy.sanmartino: DEBUG
-  pattern:
-    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  file:
-    name: ${LOG_DIR:./logs}/${spring.application.name}.log
-  structured:
-    format:
-      console: ${LOG_CONSOLE_FORMAT:}
-      file: ecs
-    ecs:
-      service:
-        name: ${spring.application.name}
-        version: ${LOG_SERVICE_VERSION:0.0.1}
-        environment: ${LOG_ENVIRONMENT:local}
+  # Metriche Prometheus (/q/metrics) con tag `application=audit-service` da common-observability-quarkus
+  micrometer:
+    enabled: true
+    binder:
+      http-server:
+        enabled: true
+      kafka:
+        enabled: true
+      jvm: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+        path: /q/metrics
+
+  # Tracing distribuito OpenTelemetry (OTLP gRPC nativo su Vert.x verso Tempo:4317)
+  otel:
+    service:
+      name: audit-service
+    traces:
+      sampler:
+        ~: traceidratio
+        arg: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    exporter:
+      otlp:
+        traces:
+          protocol: grpc
+          endpoint: ${QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4317}
+
+  # Logging strutturato ECS JSON (compatibile con Promtail, Grafana Alloy e Loki)
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: ${SANMARTINO_LOG_LEVEL:DEBUG}
+      "org.apache.kafka":
+        level: WARN
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [audit-service,%X{traceId},%X{spanId},%X{correlationId}] (%t) %s%e%n"
+      json:
+        enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+    file:
+      enabled: ${QUARKUS_LOG_FILE_ENABLED:true}
+      path: ${LOG_DIR:./logs}/audit-service.log
+      json:
+        enabled: true
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+
+# SmallRye Reactive Messaging — Consumer Kafka con commit throttled At-Least-Once e Dead-Letter Queue
+mp:
+  messaging:
+    incoming:
+      audit-events:
+        connector: smallrye-kafka
+        topic: ${SANMARTINO_KAFKA_AUDIT_TOPIC:sanmartino.audit.events}
+        group:
+          id: audit-service
+        auto:
+          offset:
+            reset: earliest
+        key:
+          deserializer: org.apache.kafka.common.serialization.StringDeserializer
+        value:
+          deserializer: org.apache.kafka.common.serialization.StringDeserializer
+        commit-strategy: throttled
+        failure-strategy: dead-letter-queue
+        dead-letter-queue:
+          topic: ${SANMARTINO_KAFKA_AUDIT_DLQ_TOPIC:sanmartino.audit.events.dlq}
+          key:
+            serializer: org.apache.kafka.common.serialization.StringSerializer
+          value:
+            serializer: org.apache.kafka.common.serialization.StringSerializer
+
+# --- Profili Quarkus (%dev, %prod, %test) -----------------------------------
+# NB: `quarkus.datasource.jdbc.url` e `kafka.bootstrap.servers` sono definiti solo in %dev e %prod
+# (e sovrascritti da Vault `secret/audit-service`). In %test restano omessi cosi' Quarkus Dev Services
+# avvia automaticamente PostgreSQL 17 e KafkaCompanionResource senza richiedere Vault attivo.
+"%dev":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${AUDIT_DB_USER:audit}
+      password: ${AUDIT_DB_PASSWORD:audit}
+      jdbc:
+        url: ${AUDIT_DB_URL:jdbc:postgresql://localhost:5438/audit}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: audit-service
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP:kafka:9092}
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${AUDIT_DB_USER:audit}
+      password: ${AUDIT_DB_PASSWORD:audit}
+      jdbc:
+        url: ${AUDIT_DB_URL:jdbc:postgresql://postgres-audit:5432/audit}
+    log:
+      console:
+        json:
+          enabled: ${QUARKUS_LOG_CONSOLE_JSON:true}
+      file:
+        enabled: ${QUARKUS_LOG_FILE_ENABLED:false}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: audit-service
+
+"%test":
+  quarkus:
+    http:
+      test-port: 0
+    oidc:
+      tenant-enabled: false
+    datasource:
+      devservices:
+        enabled: true
+        image-name: postgres:17-alpine
+    otel:
+      sdk:
+        disabled: true
+    log:
+      file:
+        enabled: false
+      console:
+        json:
+          enabled: false

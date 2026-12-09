@@ -205,7 +205,7 @@ class AuthResourceTest {
     @TestSecurity(
             user = "mario.rossi",
             roles = {"admin", "ROLE_USER"},
-            augmentors = com.ginogipsy.sanmartino.auth.security.KeycloakRoleAugmentor.class
+            augmentors = com.ginogipsy.sanmartino.observability.security.KeycloakRoleAugmentor.class
     )
     @OidcSecurity(claims = {
             @Claim(key = "sub", value = "kc-uuid-001"),

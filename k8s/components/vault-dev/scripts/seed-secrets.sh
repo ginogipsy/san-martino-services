@@ -43,16 +43,17 @@ vault kv put secret/saga-orchestrator \
     spring.kafka.bootstrap-servers=kafka:9092
 
 vault kv put secret/notifications-service \
-    spring.kafka.bootstrap-servers=kafka:9092 \
+    kafka.bootstrap.servers=kafka:9092 \
     sanmartino.fcm.credentials-path=/var/run/secrets/fcm/service-account.json
-# FCM è spento (sanmartino.fcm.enabled=false): il path serve solo a risolvere
-# il placeholder. Quando si accende, il file va montato lì da un Secret.
+# FCM è spento (sanmartino.fcm.enabled=false): quando si accende, il file va
+# montato in /var/run/secrets/fcm/service-account.json da un Secret K8s.
 
 vault kv put secret/audit-service \
-    spring.datasource.url=jdbc:postgresql://postgres-audit:5432/audit \
-    spring.datasource.username=audit \
-    spring.datasource.password="$AUDIT_DB_PASSWORD" \
-    spring.kafka.bootstrap-servers=kafka:9092
+    quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-audit:5432/audit \
+    quarkus.datasource.username=audit \
+    quarkus.datasource.password="$AUDIT_DB_PASSWORD" \
+    quarkus.oidc.auth-server-url=http://keycloak:8080/realms/san-martino \
+    kafka.bootstrap.servers=kafka:9092
 
 # Marcatore scritto per ULTIMO: se esiste, tutti i put sopra sono andati a buon
 # fine (set -e). È quello che controllano il ciclo e la readiness del seed.

@@ -87,18 +87,21 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 * `stands-service` *(Spring Boot → target Step 6)*: cantine multi-edizione, menu storici, ricerca intelligente,
   moderazione recensioni, preferiti, permessi staff e coda ordini per pulsantiera IoT a 3 postazioni (PostgreSQL).
 * `saga-orchestrator` *(Spring Boot → target Step 7)*: orchestrazione saghe distribuite con eventi Kafka (PostgreSQL).
-* `notifications-service` *(Spring Boot → target Step 5)*: consumer Kafka (`sanmartino.saga.events`) + push FCM.
-* `audit-service` *(Spring Boot → target Step 5)*: consumer Kafka (`sanmartino.audit.events`) + persistenza PostgreSQL e
-  API `ROLE_ADMIN`.
+* `notifications-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 5)*: consumer Kafka SmallRye Reactive
+  Messaging (`@Incoming("saga-events")` + `@RunOnVirtualThread` + DLQ `sanmartino.saga.events.dlq`) e push FCM.
+* `audit-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 5)*: consumer Kafka SmallRye Reactive Messaging
+  (`@Incoming("audit-events")` + DLQ `sanmartino.audit.events.dlq`), persistenza idempotente Panache PostgreSQL 17 JSONB
+  e API-First `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN`.
 * `common-observability-quarkus` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 3)* & `common-observability` *(Spring
-  AOP legacy)*: `@Logged`, `@Masked`, `@Auditable` (`META-INF/jandex.idx`), filtri HTTP/REST Client `X-Correlation-Id`,
-  OTLP tracing, metriche Prometheus (`/q/metrics`) e audit Kafka.
+  AOP legacy)*: `@Logged`, `@Masked`, `@Auditable` (`META-INF/jandex.idx`), `KeycloakRoleAugmentor` centralizzato,
+  filtri
+  HTTP/REST Client/Kafka `X-Correlation-Id`, OTLP tracing, metriche Prometheus (`/q/metrics`) e audit Kafka.
 * `iot/esp32-stand-keypad`: firmware Arduino/ESP32 per pulsantiere fisiche Cassa, Cucina e Consegna (5 display TM1637 +
   10 slot LED/pulsanti).
 
 ```bash
 docker compose up -d                                        # Avvia infra locale (Vault, Postgres, Kafka, Keycloak, LGTM)
-./mvnw -pl events-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8085)
+./mvnw -pl events-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8084/:8085/:8086)
 ./mvnw clean verify                                         # Build, test e analisi statica dell'intero reactor
 ./mvnw -pl :<module> -am test pmd:check spotbugs:check      # Verifica rapida singolo modulo + quality gate
 docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev .
@@ -108,7 +111,7 @@ docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<serv
 * **Gotchas Backend:** il `pom.xml` root è **framework-neutral** (nessun `<parent>spring-boot-starter-parent</parent>`,
   così `quarkus-bom` nei figli vince su `spring-boot-dependencies`); i servizi Spring richiedono Vault attivo
   (`spring.config.import: vault://`), mentre i test `@QuarkusTest` sono autonomi (Dev Services `postgres:17-alpine` +
-  `quarkus.http.test-port: 0`).
+  `KafkaCompanionResource` + `quarkus.http.test-port: 0`; omettere `jdbc.url` e `kafka.bootstrap.servers` in `%test`).
 
 ### Web User Panel (`san-martino-user-panel`) & Android App (`sanmartinoapp`)
 

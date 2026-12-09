@@ -1,26 +1,25 @@
 package com.ginogipsy.sanmartino.notifications.push;
 
 import com.ginogipsy.sanmartino.observability.Logged;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Typed;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 /**
- * Stub di default: scrive sul log invece di chiamare FCM. Attivo quando
- * sanmartino.fcm.enabled e' false o assente. Quando enabled=true subentra
- * FcmPushNotificationSender.
+ * Implementazione stub di default: registra la notifica push sul log strutturato ECS anziche'
+ * contattare Firebase Cloud Messaging. Attiva quando {@code sanmartino.fcm.enabled=false}.
  */
-@Component
-@ConditionalOnProperty(name = "sanmartino.fcm.enabled", havingValue = "false", matchIfMissing = true)
 @Logged
+@ApplicationScoped
+@Typed(LoggingPushNotificationSender.class)
 public class LoggingPushNotificationSender implements PushNotificationSender {
 
-    private static final Logger log = LoggerFactory.getLogger(LoggingPushNotificationSender.class);
+    private static final Logger LOG = LoggerFactory.getLogger(LoggingPushNotificationSender.class);
 
     @Override
     public void sendToTopic(String topic, PushMessage message) {
-        log.info("[PUSH STUB] topic={} title=\"{}\" body=\"{}\" data={}",
+        LOG.info("[PUSH STUB] topic={} title=\"{}\" body=\"{}\" data={}",
                 topic, message.title(), message.body(), message.data());
     }
 }

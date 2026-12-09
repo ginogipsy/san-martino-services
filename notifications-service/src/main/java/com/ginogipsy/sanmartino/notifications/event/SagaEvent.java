@@ -1,15 +1,18 @@
 package com.ginogipsy.sanmartino.notifications.event;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Schema speculare a SagaEvent del saga-orchestrator. Tenuto separato per
- * lasciare al consumer la liberta' di evolvere indipendentemente. In un
- * portfolio piu' maturo si pubblica uno shared module schema (es. avro
- * + schema registry) ma per ora una copia e' sufficiente.
+ * Contratto JSON degli eventi pubblicati da {@code saga-orchestrator} su {@code sanmartino.saga.events}.
+ *
+ * <p>{@code ignoreUnknown = true} consente evoluzioni additive dello schema lato producer
+ * (*Tolerant Reader*) senza mandare i messaggi nella Dead-Letter Queue.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record SagaEvent(
         String schemaVersion,
         UUID sagaId,
@@ -20,4 +23,8 @@ public record SagaEvent(
         String message,
         Instant occurredAt
 ) {
+
+    public SagaEvent {
+        standIds = standIds != null ? List.copyOf(standIds) : List.of();
+    }
 }

@@ -29,22 +29,22 @@ gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
   ├─→ stands-service        (PostgreSQL — cantine multi-edizione, menu, ricerca fuzzy,
   │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT)
   ├─→ saga-orchestrator     (PostgreSQL + Kafka producer — creazione evento + cantine con compensazione)
-  ├─→ audit-service         (PostgreSQL + Kafka consumer — audit log di business per ROLE_ADMIN)
-  └─→ notifications-service (Kafka consumer + Firebase Cloud Messaging — notifiche push)
+  ├─→ audit-service         (Quarkus 3.40 LTS + PostgreSQL 17 + SmallRye Kafka + DLQ — audit log RBAC ROLE_ADMIN)
+  └─→ notifications-service (Quarkus 3.40 LTS + SmallRye Kafka + DLQ + FCM — notifiche push)
 infra: Keycloak • HashiCorp Vault • Kafka • Grafana / Loki / Prometheus / Tempo
 iot:   esp32-stand-keypad   (Firmware ESP32 per pulsantiere fisiche Cassa / Cucina / Consegna)
 ```
 
 I microservizi Quarkus condividono **`common-observability-quarkus`** (interceptor CDI build-time `@Logged` /
 `@Masked` /
-`@Auditable`, filtri `X-Correlation-Id`, probe `/q/health/*`, metriche `/q/metrics`, OTLP gRPC su Vert.x e log JSON
-ECS),
+`@Auditable`, `KeycloakRoleAugmentor`, filtri `X-Correlation-Id`, probe `/q/health/*`, metriche `/q/metrics`, OTLP gRPC
+su Vert.x e log JSON ECS),
 affiancato da **`common-observability`** per i moduli Spring Boot residui.
 
 ## Stato dei Moduli
 
 - ✅ `common-observability-quarkus` & `common-observability` — librerie condivise di logging ECS, correlation ID, tracing
-  OTLP, metriche Prometheus e `@Auditable` (Quarkus CDI build-time Jandex + Spring AOP legacy)
+  OTLP, metriche Prometheus, `KeycloakRoleAugmentor` e `@Auditable` (Quarkus CDI build-time Jandex + Spring AOP legacy)
 - ✅ `gateway` — routing centralizzato (`/v1/**`), circuit breaker/timeout Resilience4j, fallback e public config da
   Vault
 - ✅ `auth-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 2): BFF / Anti-Corruption Layer **100% stateless**
@@ -57,8 +57,12 @@ affiancato da **`common-observability`** per i moduli Spring Boot residui.
   recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione recensioni, preferiti, gestione staff e
   coda ordini per pulsantiera a 3 postazioni (`CASHIER`, `KITCHEN`, `DELIVERY`)
 - ✅ `saga-orchestrator` — saga distribuita `create-event-with-stands` con compensazione automatica ed eventi Kafka
-- ✅ `notifications-service` — consumer Kafka `sanmartino.saga.events` e invio notifiche push FCM
-- ✅ `audit-service` — consumer Kafka `sanmartino.audit.events`, persistenza e API di consultazione `ROLE_ADMIN`
+- ✅ `notifications-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 5): consumer SmallRye Reactive Messaging
+  `sanmartino.saga.events` (`@Incoming` + `@RunOnVirtualThread`, commit `throttled`, DLQ `sanmartino.saga.events.dlq`) e
+  invio push FCM
+- ✅ `audit-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 5): consumer SmallRye Reactive Messaging
+  `sanmartino.audit.events` (idempotente + DLQ `sanmartino.audit.events.dlq`), persistenza Panache PostgreSQL 17 JSONB e
+  API-First `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN` + RFC 7807
 - ✅ `iot/esp32-stand-keypad` — firmware Arduino/ESP32 (5 display TM1637 + 10 slot LED/pulsanti)
 - ✅ `k8s/` — manifest Kubernetes/Kustomize (`overlays/local` su Kind e `overlays/cloud` di produzione)
 - ✅ CI/CD GitHub Actions — build/test, Smart Versioning, analisi statica SpotBugs & PMD, docs OpenAPI e deploy GHCR

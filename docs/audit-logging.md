@@ -28,13 +28,14 @@ A differenza dei log tecnici/operativi di applicazione (gestiti da `common-obser
                  │          Kafka          │
                  └────────────┬────────────┘
                               │
-                              ▼ consumer: AuditEventListener
+                              ▼ consumer: AuditEventConsumer (@Incoming + @RunOnVirtualThread)
  ┌─────────────────────────────────────────────────────────┐
- │ audit-service (Porta 8086)                              │
+ │ audit-service — Quarkus 3.40 LTS (Porta 8086)           │
  │                                                         │
- │  - PostgreSQL (`postgres-audit`, porta 5438 locale)     │
- │  - Tabella `audit_logs` con indici B-Tree + JSONB       │
- │  - API protetta: GET /v1/audit-logs (ROLE_ADMIN)        │
+ │  - PostgreSQL 17 (`postgres-audit`, porta 5438 locale)  │
+ │  - Tabella `audit_logs` (Panache + JSONB, idempotente)  │
+ │  - Dead-Letter Queue: `sanmartino.audit.events.dlq`     │
+ │  - API-First: GET /v1/audit-logs (ROLE_ADMIN, RFC 7807) │
  └─────────────────────────────────────────────────────────┘
 ```
 
@@ -182,20 +183,21 @@ Authorization: Bearer <JWT-Token>
 ## 6. Configurazione e Infrastruttura
 
 ### Porte e Riferimenti Locali
-| Componente | Host / Porta | Note |
-|---|---|---|
-| `audit-service` | `http://localhost:8086` | Microservizio Spring Boot |
-| `postgres-audit` | `localhost:5438` | Database PostgreSQL dedicato (`audit`/`audit`) |
-| Gateway Route | `/v1/audit-logs/**` | Instrada ad `AUDIT_URI` con Circuit Breaker `auditCb` |
-| Kafka Topic | `sanmartino.audit.events` | Partizionato, auto-creato all'avvio |
+| Componente        | Host / Porta                       | Note                                                         |
+|-------------------|------------------------------------|--------------------------------------------------------------|
+| `audit-service`   | `http://localhost:8086`            | Microservizio Quarkus 3.40 LTS (`/q/health/*`, `/q/metrics`) |
+| `postgres-audit`  | `localhost:5438`                   | Database PostgreSQL 17 dedicato (`audit`/`audit`)            |
+| Gateway Route     | `/v1/audit-logs/**`                | Instrada ad `AUDIT_URI` con Circuit Breaker `auditCb`        |
+| Kafka Topic & DLQ | `sanmartino.audit.events` / `.dlq` | Commit `throttled` + Dead-Letter Queue su *poison pill*      |
 
 ### Segreti HashiCorp Vault
 Il path per il servizio locale e Kubernetes è `secret/audit-service`:
 ```properties
-spring.datasource.url=jdbc:postgresql://postgres-audit:5432/audit
-spring.datasource.username=audit
-spring.datasource.password=<generata/configurata>
-spring.kafka.bootstrap-servers=kafka:9092
+quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-audit:5432/audit
+quarkus.datasource.username=audit
+quarkus.datasource.password=<generata/configurata>
+quarkus.oidc.auth-server-url=http://keycloak:8080/realms/san-martino
+kafka.bootstrap.servers=kafka:9092
 ```
 
 ### Avvio in Docker Compose

@@ -8,10 +8,10 @@ quarkus:
   datasource:
     db-kind: postgresql
 
-  # Hibernate ORM with Panache: nessun "open-in-view", validazione rigorosa dello schema governato da Flyway
+  # Hibernate ORM 7.4 with Panache: nessun "open-in-view", validazione rigorosa dello schema governato da Flyway
   hibernate-orm:
-    database:
-      generation: validate
+    schema-management:
+      strategy: validate
     jdbc:
       timezone: UTC
 

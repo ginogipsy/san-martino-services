@@ -97,10 +97,18 @@ vault kv put secret/gateway \
     EVENTS_URI=http://localhost:8081 \
     STANDS_URI=http://localhost:8082
 
-# --- notifications-service ---
+# --- notifications-service (Quarkus 3.40 LTS — SmallRye Kafka + FCM) ---
 vault kv put secret/notifications-service \
-    spring.kafka.bootstrap-servers=localhost:9092 \
-    sanmartino.fcm.credentials-path=/path/to/your/fcm/credentials.json # Sostituisci con il percorso reale
+    kafka.bootstrap.servers=localhost:9092 \
+    sanmartino.fcm.credentials-path=/var/run/secrets/fcm/service-account.json
+
+# --- audit-service (Quarkus 3.40 LTS — Agroal PostgreSQL 17 + SmallRye Kafka + OIDC) ---
+vault kv put secret/audit-service \
+    quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5438/audit \
+    quarkus.datasource.username=audit \
+    quarkus.datasource.password=audit \
+    quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
+    kafka.bootstrap.servers=localhost:9092
 
 # --- saga-orchestrator ---
 vault kv put secret/saga-orchestrator \

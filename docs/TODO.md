@@ -45,10 +45,18 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       validazione dominio `endDate >= startDate` RFC 7807 (`400`), `@Auditable` (`EVENT:CREATE`/`UPDATE`/`DELETE`),
       Quarkus Dev Services `postgres:17-alpine` in `%test` (9/9 test verdi, 0 issue PMD/SpotBugs), parent Maven root
       reso **framework-neutral** e manifest K8s/Prometheus/Vault aggiornati (-50% RAM).
-- [ ] **Step 5 — Microservizi Event-Driven su Kafka (`audit-service` & `notifications-service` -> Quarkus 3.40 LTS):**
-  *(Prossimo Step)*
-    - **SmallRye Reactive Messaging (`@Incoming`)**, gestione offset/DLQ e push FCM.
-- [ ] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40 LTS):**
+- [x] **Step 5 — Microservizi Event-Driven su Kafka (`audit-service` & `notifications-service` -> Quarkus 3.40.1.2
+  LTS):**
+    - Migrati `notifications-service` e `audit-service` a **Quarkus 3.40.1.2 LTS** con **SmallRye Reactive Messaging**
+      (`quarkus-messaging-kafka`, `@Incoming` + `@RunOnVirtualThread`), commit `throttled` *At-Least-Once*, routing
+      automatico *poison pill* su **Dead-Letter Queue** (`sanmartino.saga.events.dlq` e `sanmartino.audit.events.dlq`)
+      preservando il payload JSON grezzo, propagazione `X-Correlation-Id` in MDC, push FCM selezionabile a runtime via
+      CDI `@Typed` + `@DefaultBean`, persistenza idempotente Panache PostgreSQL 17 JSONB + API-First `jaxrs-spec`
+      `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN` (`KeycloakRoleAugmentor` centralizzato in
+      `common-observability-quarkus`), RFC 7807 e suite `@QuarkusTest` + `KafkaCompanion` (0 issue PMD/SpotBugs, -50%
+      RAM
+      K8s).
+- [ ] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40 LTS):** *(Prossimo Step)*
     - Query Panache/JPA multi-edizione, concorrenza `StandKeypadService` e sicurezza granulare `@RolesAllowed` +
       `JsonWebToken`.
 - [ ] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):**
