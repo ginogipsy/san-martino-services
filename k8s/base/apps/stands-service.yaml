@@ -1,5 +1,5 @@
-# stands-service — cantine e stand gastronomici.
-# Sicurezza, probe, risorse e configurazione comuni: ../spring-boot-defaults.yaml
+# stands-service — cantine multi-edizione, menu storici, ricerca fuzzy e pulsantiera ESP32 su Quarkus 3.40 LTS.
+# Sicurezza, probe (/q/health/*), metriche (/q/metrics) e risorse (-50% RAM): ../quarkus-defaults.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -12,6 +12,7 @@ metadata:
   labels:
     app.kubernetes.io/name: stands-service
     app.kubernetes.io/component: backend
+    app.kubernetes.io/runtime: quarkus
 spec:
   replicas: 1
   selector:
@@ -22,6 +23,7 @@ spec:
       labels:
         app.kubernetes.io/name: stands-service
         app.kubernetes.io/component: backend
+        app.kubernetes.io/runtime: quarkus
       annotations:
         prometheus.io/port: "8082"
     spec:

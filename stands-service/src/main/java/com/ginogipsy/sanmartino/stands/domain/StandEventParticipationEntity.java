@@ -1,16 +1,12 @@
 package com.ginogipsy.sanmartino.stands.domain;
 
 import jakarta.persistence.*;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "stand_event_participations")
-@EntityListeners(AuditingEntityListener.class)
 public class StandEventParticipationEntity {
 
     @Id
@@ -39,11 +35,9 @@ public class StandEventParticipationEntity {
     @Column(name = "longitude", nullable = false)
     private Double longitude;
 
-    @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -67,6 +61,20 @@ public class StandEventParticipationEntity {
         this.descriptionEn = descriptionEn;
         this.latitude = latitude;
         this.longitude = longitude;
+    }
+
+    @PrePersist
+    void onPrePersist() {
+        Instant now = Instant.now();
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+    }
+
+    @PreUpdate
+    void onPreUpdate() {
+        this.updatedAt = Instant.now();
     }
 
     public UUID getId() {

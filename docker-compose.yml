@@ -210,9 +210,11 @@ services:
             spring.kafka.bootstrap-servers=localhost:9092
 
         vault kv put secret/stands-service \
-            spring.datasource.url=jdbc:postgresql://localhost:5434/stands \
-            spring.datasource.username=stands \
-            spring.datasource.password=${STANDS_DB_PASSWORD:-stands}
+            quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5434/stands \
+            quarkus.datasource.username=stands \
+            quarkus.datasource.password=${STANDS_DB_PASSWORD:-stands} \
+            quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
+            kafka.bootstrap.servers=localhost:9092
 
         vault kv put secret/audit-service \
             quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5438/audit \
@@ -391,10 +393,16 @@ services:
     ports:
       - "8082:8082"
     environment:
-      # In container i log escono su stdout: in JSON (ECS) Promtail li raccoglie dal
-      # socket Docker con i campi gia' strutturati, come i file scritti sull'host.
-      LOG_CONSOLE_FORMAT: ecs
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      # Quarkus 3.40 LTS: JSON ECS su stdout per Promtail, Vault HTTP, Tempo OTLP gRPC (:4317)
+      # e override degli endpoint interni alla rete Compose (Postgres, Keycloak, Kafka).
+      QUARKUS_LOG_CONSOLE_JSON: "true"
+      QUARKUS_LOG_FILE_ENABLED: "false"
+      QUARKUS_VAULT_URL: http://vault:8200
+      QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN: my-root-token
+      QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4317
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres-stands:5432/stands
+      QUARKUS_OIDC_AUTH_SERVER_URL: http://keycloak:8080/realms/san-martino
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     depends_on:
       vault-init:
         condition: service_completed_successfully

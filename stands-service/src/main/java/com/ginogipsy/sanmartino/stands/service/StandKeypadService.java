@@ -1,26 +1,30 @@
 package com.ginogipsy.sanmartino.stands.service;
 
+import com.ginogipsy.sanmartino.observability.Logged;
 import com.ginogipsy.sanmartino.observability.audit.AuditUserResolver;
 import com.ginogipsy.sanmartino.observability.audit.AuditUserResolver.AuditUser;
 import com.ginogipsy.sanmartino.observability.audit.Auditable;
-import com.ginogipsy.sanmartino.stands.StandsConfig;
+import com.ginogipsy.sanmartino.stands.config.StandsCacheNames;
 import com.ginogipsy.sanmartino.stands.domain.*;
-import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.annotation.Caching;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
+import io.quarkus.arc.Arc;
+import io.quarkus.arc.ManagedContext;
+import io.quarkus.cache.CacheInvalidateAll;
+import io.quarkus.cache.CacheResult;
+import io.quarkus.security.identity.SecurityIdentity;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import org.hibernate.Hibernate;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
-@Service
+@Logged
+@ApplicationScoped
 public class StandKeypadService {
 
     public static final int MAX_SLOTS = 10;
@@ -30,14 +34,18 @@ public class StandKeypadService {
             StandOrderStatus.READY
     );
 
-    private final StandRepository standRepository;
-    private final StandKeypadConfigRepository configRepository;
-    private final StandKeypadSlotRepository slotRepository;
-    private final StandStaffPermissionRepository permissionRepository;
-    private final StandOrderRepository orderRepository;
-    private final AuditUserResolver auditUserResolver;
+    private StandRepository standRepository;
+    private StandKeypadConfigRepository configRepository;
+    private StandKeypadSlotRepository slotRepository;
+    private StandStaffPermissionRepository permissionRepository;
+    private StandOrderRepository orderRepository;
+    private AuditUserResolver auditUserResolver;
+    private Instance<SecurityIdentity> securityIdentityInstance;
 
-    @Autowired
+    StandKeypadService() {
+        // Richiesto da Quarkus ArC per la generazione build-time del client proxy @ApplicationScoped
+    }
+
     public StandKeypadService(
             StandRepository standRepository,
             StandKeypadConfigRepository configRepository,
@@ -46,42 +54,66 @@ public class StandKeypadService {
             StandOrderRepository orderRepository,
             AuditUserResolver auditUserResolver
     ) {
+        this(standRepository, configRepository, slotRepository, permissionRepository, orderRepository, auditUserResolver, null);
+    }
+
+    @Inject
+    public StandKeypadService(
+            StandRepository standRepository,
+            StandKeypadConfigRepository configRepository,
+            StandKeypadSlotRepository slotRepository,
+            StandStaffPermissionRepository permissionRepository,
+            StandOrderRepository orderRepository,
+            AuditUserResolver auditUserResolver,
+            Instance<SecurityIdentity> securityIdentityInstance
+    ) {
         this.standRepository = standRepository;
         this.configRepository = configRepository;
         this.slotRepository = slotRepository;
         this.permissionRepository = permissionRepository;
         this.orderRepository = orderRepository;
         this.auditUserResolver = auditUserResolver;
+        this.securityIdentityInstance = securityIdentityInstance;
     }
 
-    private static Set<String> extractJwtRolesFromRequest() {
-        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
-            return Set.of();
+    private static boolean constantTimeTokenMatches(String expected, String provided) {
+        if (expected == null || expected.isBlank() || provided == null || provided.isBlank()) {
+            return false;
         }
-        HttpServletRequest request = attrs.getRequest();
-        if (request == null) {
-            return Set.of();
-        }
-        String authHeader = request.getHeader("Authorization");
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            return Set.of();
+        byte[] expectedBytes = expected.trim().getBytes(StandardCharsets.UTF_8);
+        byte[] providedBytes = provided.trim().getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(expectedBytes, providedBytes);
+    }
+
+    /**
+     * Verifica i ruoli amministrativi globali esclusivamente su {@link SecurityIdentity}
+     * crittograficamente validata da {@code quarkus-oidc} tramite JWKS RSA di Keycloak e
+     * normalizzata da {@code KeycloakRoleAugmentor}, eliminando il decoding Base64 non verificato
+     * presente nella precedente implementazione Spring.
+     */
+    private boolean hasVerifiedGlobalAdminRole() {
+        if (securityIdentityInstance == null) {
+            return false;
         }
         try {
-            String token = authHeader.substring(7).trim();
-            String[] parts = token.split("\\.");
-            if (parts.length < 2) {
-                return Set.of();
+            var container = Arc.container();
+            if (container == null) {
+                return false;
             }
-            String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
-            Set<String> found = new HashSet<>();
-            for (String candidate : List.of("ADMIN", "ROLE_ADMIN", "MEZZ", "ROLE_MEZZ", "STAND_OWNER", "ROLE_STAND_OWNER")) {
-                if (payloadJson.contains("\"" + candidate + "\"")) {
-                    found.add(candidate);
-                }
+            ManagedContext requestContext = container.requestContext();
+            if (requestContext == null || !requestContext.isActive() || !securityIdentityInstance.isResolvable()) {
+                return false;
             }
-            return found;
-        } catch (Exception ignored) {
-            return Set.of();
+            SecurityIdentity identity = securityIdentityInstance.get();
+            if (identity == null || identity.isAnonymous()) {
+                return false;
+            }
+            return identity.hasRole("ROLE_ADMIN")
+                    || identity.hasRole("ADMIN")
+                    || identity.hasRole("ROLE_MEZZ")
+                    || identity.hasRole("MEZZ");
+        } catch (RuntimeException ignored) {
+            return false;
         }
     }
 
@@ -90,8 +122,8 @@ public class StandKeypadService {
         return String.format(Locale.ROOT, "ESP32-CANTINA-%02d-%s", standNumber, randomPart);
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS)
+    @Transactional
+    @CacheResult(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
     public Map<UUID, StandQueueSnapshot> loadQueueSnapshotsByStandId() {
         if (orderRepository == null) {
             return Map.of();
@@ -120,14 +152,14 @@ public class StandKeypadService {
         return result;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<AccessibleStandView> listAccessibleStands() {
         List<StandEntity> stands = standRepository.findAllByOrderByNumberAsc();
         Map<UUID, StandQueueSnapshot> snapshots = loadQueueSnapshotsByStandId();
 
         List<AccessibleStandView> accessible = new ArrayList<>();
         for (StandEntity stand : stands) {
-            stand.getOwners().size();
+            Hibernate.initialize(stand.getOwners());
             List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null);
             if (!perms.isEmpty()) {
                 StandQueueSnapshot snap = snapshots.getOrDefault(stand.getId(), StandQueueSnapshot.EMPTY);
@@ -146,8 +178,11 @@ public class StandKeypadService {
 
     @Transactional
     public KeypadStateView getKeypadState(UUID standId, KeypadStationRole station, String deviceToken) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = station != null
+                ? loadLockedStandAndConfig(standId)
+                : loadReadOnlyStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
 
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, deviceToken, config);
         if (perms.isEmpty()) {
@@ -164,18 +199,16 @@ public class StandKeypadService {
                 case DELIVERY -> config.setLastDeliverySeenAt(now);
             }
             config.setUpdatedAt(now);
-            configRepository.save(config);
+            configRepository.persist(config);
         }
 
         return buildKeypadStateView(stand, config, perms);
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
     @Auditable(
             action = "STAND:KEYPAD_SLOTS_UPDATE",
             description = "'Aggiornamento 10 slot pulsantiera cantina: ' + #standId",
@@ -186,8 +219,9 @@ public class StandKeypadService {
             List<SlotAssignmentInput> assignments,
             boolean regenerateDeviceToken
     ) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.OWNER, "Solo il proprietario della cantina o un amministratore può configurare i 10 slot.");
 
@@ -217,7 +251,7 @@ public class StandKeypadService {
             StandKeypadSlotEntity slotEntity = existingBySlot.get(slotNum);
             UUID targetMenuItemId = requestedBySlot.containsKey(slotNum)
                     ? requestedBySlot.get(slotNum)
-                    : (slotEntity != null ? slotEntity.getMenuItemId() : null);
+                    : slotEntity != null ? slotEntity.getMenuItemId() : null;
 
             if (slotEntity == null) {
                 slotEntity = new StandKeypadSlotEntity(
@@ -231,13 +265,13 @@ public class StandKeypadService {
                 slotEntity.setMenuItemId(targetMenuItemId);
                 slotEntity.setUpdatedAt(now);
             }
-            slotRepository.save(slotEntity);
+            slotRepository.persist(slotEntity);
         }
 
         if (regenerateDeviceToken) {
             config.setDeviceToken(generateDeviceToken(stand.getNumber()));
             config.setUpdatedAt(now);
-            configRepository.save(config);
+            configRepository.persist(config);
         }
 
         return buildKeypadStateView(stand, config, perms);
@@ -254,8 +288,9 @@ public class StandKeypadService {
             String username,
             StandStaffRole permission
     ) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.OWNER, "Solo il proprietario della cantina o un amministratore può gestire i permessi delle postazioni.");
 
@@ -275,7 +310,7 @@ public class StandKeypadService {
                     grantedBy,
                     Instant.now()
             );
-            permissionRepository.save(entity);
+            permissionRepository.persist(entity);
         }
 
         List<StandStaffRole> updatedPerms = resolveUserPermissionsForStand(stand, null, config);
@@ -289,12 +324,13 @@ public class StandKeypadService {
             resourceId = "#standId?.toString()"
     )
     public KeypadStateView deleteStaffPermission(UUID standId, UUID permissionId) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.OWNER, "Solo il proprietario della cantina o un amministratore può revocare i permessi delle postazioni.");
 
-        permissionRepository.findById(permissionId).ifPresent(entity -> {
+        permissionRepository.findByIdOptional(permissionId).ifPresent(entity -> {
             if (standId.equals(entity.getStandId())) {
                 permissionRepository.delete(entity);
             }
@@ -307,17 +343,16 @@ public class StandKeypadService {
     /**
      * Postazione CASSA (Web o ESP32 #1):
      * Conferma un nuovo ordine composto da 1 o più slot (es. Slot 1 x2 + Slot 7 x1).
-     * Decrementa atomicamente `availablePlates` sui piatti del menu, assegna il numero
-     * progressivo d'ordine `#N` e accoda l'ordine per Cucina (ESP32 #2) e Consegna (ESP32 #3).
+     * Decrementa atomicamente `availablePlates` sui piatti del menu sotto lock pessimistico
+     * `PESSIMISTIC_WRITE` per cantina, assegna il numero progressivo d'ordine `#N` e accoda
+     * l'ordine per Cucina (ESP32 #2) e Consegna (ESP32 #3).
      * Le bevande (`DRINK`) sono già pronte al bancone (`cookedQuantity = orderedQuantity`),
      * mentre i piatti (`FOOD`) richiedono la pressione dei pulsanti in Cucina.
      */
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
     @Auditable(
             action = "STAND:KEYPAD_ORDER_CREATE",
             description = "'Nuovo ordine cassa su cantina ' + #standId",
@@ -328,8 +363,9 @@ public class StandKeypadService {
             List<OrderItemInput> rawItems,
             String deviceToken
     ) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, deviceToken, config);
         requirePermission(perms, StandStaffRole.CASHIER, "Permesso CASHIER (Postazione Cassa) richiesto per inserire ordini.");
 
@@ -387,12 +423,12 @@ public class StandKeypadService {
         config.setNextOrderNumber(assignedOrderNumber + 1);
         config.setLastCashierSeenAt(now);
         config.setUpdatedAt(now);
-        configRepository.save(config);
+        configRepository.persist(config);
 
         AuditUser currentUser = resolveAuditUser();
         String createdBy = (deviceToken != null && !deviceToken.isBlank())
                 ? "esp32-cassa"
-                : (currentUser != null && currentUser.username() != null ? currentUser.username() : "cassa");
+                : currentUser != null && currentUser.username() != null ? currentUser.username() : "cassa";
 
         StandOrderEntity order = new StandOrderEntity(
                 UUID.randomUUID(),
@@ -438,7 +474,7 @@ public class StandKeypadService {
             order.setReadyAt(now);
         }
 
-        orderRepository.save(order);
+        orderRepository.persist(order);
         return buildKeypadStateView(stand, config, perms);
     }
 
@@ -450,7 +486,7 @@ public class StandKeypadService {
      * Quando tutte le porzioni in coda per lo Slot K sono state preparate, il LED K si spegne.
      */
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
     @Auditable(
             action = "STAND:KEYPAD_KITCHEN_PRESS",
             description = "'Cucina: piatto pronto slot ' + #slotNumber + ' (x' + #quantity + ') su cantina ' + #standId",
@@ -462,8 +498,9 @@ public class StandKeypadService {
             int quantity,
             String deviceToken
     ) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, deviceToken, config);
         requirePermission(perms, StandStaffRole.KITCHEN, "Permesso KITCHEN (Postazione Cucina) richiesto.");
 
@@ -475,7 +512,7 @@ public class StandKeypadService {
         Instant now = Instant.now();
         config.setLastKitchenSeenAt(now);
         config.setUpdatedAt(now);
-        configRepository.save(config);
+        configRepository.persist(config);
 
         List<StandOrderEntity> activeOrders = orderRepository.findAllByStandIdAndStatusInOrderByOrderNumberAsc(
                 standId,
@@ -501,7 +538,7 @@ public class StandKeypadService {
                     order.setStatus(StandOrderStatus.READY);
                     order.setReadyAt(now);
                 }
-                orderRepository.save(order);
+                orderRepository.persist(order);
             }
         }
 
@@ -513,16 +550,9 @@ public class StandKeypadService {
      * Il display numerico mostra il numero del prossimo ordine in uscita (es. Ordine #1).
      * I LED accesi sulla pulsantiera del consegnatore corrispondono agli slot richiesti dall'Ordine #1
      * che non sono ancora stati completamente messi sul vassoio (`deliveredQuantity < orderedQuantity`).
-     * - Esempio: Ordine #1 = 2x Piatto 1 (Slot 1) + 1x Vino (Slot 7).
-     * - Il consegnatore ha accesi LED 1 e LED 7.
-     * - Preme Pulsante 1 (1a porzione): `deliveredQuantity` diventa 1/2 -> LED 1 resta ACCESO.
-     * - Preme di nuovo Pulsante 1 (2a porzione): `deliveredQuantity` diventa 2/2 -> LED 1 si SPEGNE.
-     * - Preme Pulsante 7 (Vino): `deliveredQuantity` diventa 1/1 -> LED 7 si SPEGNE.
-     * - Non appena tutti gli item dell'Ordine #1 sono stati premuti (`deliveredQuantity == orderedQuantity`),
-     * l'Ordine #1 diventa `DELIVERED` e il display + i LED passano automaticamente all'Ordine #2!
      */
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
     @Auditable(
             action = "STAND:KEYPAD_DELIVERY_PRESS",
             description = "'Consegna: servito slot ' + #slotNumber + ' (x' + #quantity + ') su cantina ' + #standId",
@@ -534,8 +564,9 @@ public class StandKeypadService {
             int quantity,
             String deviceToken
     ) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, deviceToken, config);
         requirePermission(perms, StandStaffRole.DELIVERY, "Permesso DELIVERY (Postazione Consegna) richiesto.");
 
@@ -546,7 +577,7 @@ public class StandKeypadService {
         Instant now = Instant.now();
         config.setLastDeliverySeenAt(now);
         config.setUpdatedAt(now);
-        configRepository.save(config);
+        configRepository.persist(config);
 
         List<StandOrderEntity> activeOrders = orderRepository.findAllByStandIdAndStatusInOrderByOrderNumberAsc(
                 standId,
@@ -594,22 +625,23 @@ public class StandKeypadService {
                     currentOrder.setReadyAt(now);
                 }
             }
-            orderRepository.save(currentOrder);
+            orderRepository.persist(currentOrder);
         }
 
         return buildKeypadStateView(stand, config, perms);
     }
 
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
     @Auditable(
             action = "STAND:KEYPAD_RESET_COUNTER",
             description = "'Reset contatore ordini e coda su cantina ' + #standId",
             resourceId = "#standId?.toString()"
     )
     public KeypadStateView resetOrderCounter(UUID standId) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.OWNER, "Solo il proprietario della cantina o un amministratore può azzerare il contatore ordini.");
 
@@ -620,12 +652,12 @@ public class StandKeypadService {
         );
         for (StandOrderEntity order : activeOrders) {
             order.setStatus(StandOrderStatus.CANCELLED);
-            orderRepository.save(order);
+            orderRepository.persist(order);
         }
 
         config.setNextOrderNumber(1);
         config.setUpdatedAt(now);
-        configRepository.save(config);
+        configRepository.persist(config);
 
         return buildKeypadStateView(stand, config, perms);
     }
@@ -635,23 +667,22 @@ public class StandKeypadService {
      * e ripristina automaticamente le porzioni (`availablePlates`) sui rispettivi piatti/vini del menu.
      */
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
     @Auditable(
             action = "STAND:KEYPAD_ORDER_CANCEL",
             description = "'Annullamento ordine ' + #orderId + ' con ripristino porzioni su cantina ' + #standId",
             resourceId = "#standId?.toString()"
     )
     public KeypadStateView cancelOrder(UUID standId, UUID orderId) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.CASHIER, "Permesso CASHIER o OWNER richiesto per annullare un ordine.");
 
-        StandOrderEntity order = orderRepository.findById(orderId)
+        StandOrderEntity order = orderRepository.findByIdOptional(orderId)
                 .filter(o -> standId.equals(o.getStandId()))
                 .orElseThrow(() -> new StandKeypadValidationException("Ordine non trovato per questa cantina."));
 
@@ -679,7 +710,7 @@ public class StandKeypadService {
         }
 
         order.setStatus(StandOrderStatus.CANCELLED);
-        orderRepository.save(order);
+        orderRepository.persist(order);
 
         return buildKeypadStateView(stand, config, perms);
     }
@@ -689,19 +720,20 @@ public class StandKeypadService {
      * dal tabellone/consegna web, segnando tutte le porzioni come cotte e consegnate.
      */
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_QUEUE_SNAPSHOTS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_QUEUE_SNAPSHOTS)
     @Auditable(
             action = "STAND:KEYPAD_ORDER_COMPLETE",
             description = "'Completamento rapido ordine ' + #orderId + ' su cantina ' + #standId",
             resourceId = "#standId?.toString()"
     )
     public KeypadStateView completeOrder(UUID standId, UUID orderId) {
-        StandEntity stand = loadStandWithDetails(standId);
-        StandKeypadConfigEntity config = ensureConfigAndDefaultSlots(stand);
+        LockedStandKeypad ctx = loadLockedStandAndConfig(standId);
+        StandEntity stand = ctx.stand();
+        StandKeypadConfigEntity config = ctx.config();
         List<StandStaffRole> perms = resolveUserPermissionsForStand(stand, null, config);
         requirePermission(perms, StandStaffRole.DELIVERY, "Permesso DELIVERY o OWNER richiesto per completare un ordine.");
 
-        StandOrderEntity order = orderRepository.findById(orderId)
+        StandOrderEntity order = orderRepository.findByIdOptional(orderId)
                 .filter(o -> standId.equals(o.getStandId()))
                 .orElseThrow(() -> new StandKeypadValidationException("Ordine non trovato per questa cantina."));
 
@@ -719,37 +751,76 @@ public class StandKeypadService {
             order.setReadyAt(now);
         }
         order.setDeliveredAt(now);
-        orderRepository.save(order);
+        orderRepository.persist(order);
 
         return buildKeypadStateView(stand, config, perms);
     }
 
     private StandEntity loadStandWithDetails(UUID standId) {
-        StandEntity stand = standRepository.findById(standId)
+        StandEntity stand = standRepository.findByIdOptional(standId)
                 .orElseThrow(() -> new StandNotFoundException(standId));
-        stand.getOwners().size();
-        stand.getMenuItems().forEach(item -> item.getKeywords().size());
+        Hibernate.initialize(stand.getOwners());
+        Hibernate.initialize(stand.getMenuItems());
+        stand.getMenuItems().forEach(item -> Hibernate.initialize(item.getKeywords()));
         return stand;
     }
 
     /**
-     * Crea automaticamente la configurazione `StandKeypadConfigEntity` e popola di default
-     * i primi 10 slot con i piatti e le bevande del menu della cantina se non ancora configurati.
+     * Acquisisce PRIMA il lock pessimistico {@code SELECT ... FOR UPDATE} sulla riga
+     * {@code stand_keypad_configs} della cantina e POI carica {@link StandEntity} e i relativi
+     * {@link MenuItemEntity}, garantendo che sotto isolamento PostgreSQL {@code READ COMMITTED}
+     * i Virtual Thread in coda leggano sempre {@code nextOrderNumber} e {@code availablePlates}
+     * aggiornati dall'ultima transazione committata (zero L1 cache stale, zero overselling).
      */
-    private StandKeypadConfigEntity ensureConfigAndDefaultSlots(StandEntity stand) {
-        UUID standId = stand.getId();
-        Instant now = Instant.now();
-
-        StandKeypadConfigEntity config = configRepository.findById(standId).orElseGet(() -> {
-            StandKeypadConfigEntity created = new StandKeypadConfigEntity(
+    private LockedStandKeypad loadLockedStandAndConfig(UUID standId) {
+        Optional<StandKeypadConfigEntity> lockedOpt = configRepository.findByIdForUpdate(standId);
+        StandEntity stand;
+        StandKeypadConfigEntity config;
+        if (lockedOpt.isPresent()) {
+            config = lockedOpt.get();
+            stand = loadStandWithDetails(standId);
+        } else {
+            stand = loadStandWithDetails(standId);
+            Instant now = Instant.now();
+            StandKeypadConfigEntity candidate = new StandKeypadConfigEntity(
                     standId,
                     generateDeviceToken(stand.getNumber()),
                     1,
                     now
             );
-            return configRepository.save(created);
-        });
+            configRepository.insertIfAbsent(candidate);
+            config = configRepository.findByIdForUpdate(standId).orElseGet(() -> {
+                configRepository.persist(candidate);
+                return candidate;
+            });
+        }
+        ensureDefaultSlots(stand);
+        return new LockedStandKeypad(stand, config);
+    }
 
+    private LockedStandKeypad loadReadOnlyStandAndConfig(UUID standId) {
+        StandEntity stand = loadStandWithDetails(standId);
+        StandKeypadConfigEntity config = configRepository.findByIdOptional(standId).orElseGet(() -> {
+            Instant now = Instant.now();
+            StandKeypadConfigEntity candidate = new StandKeypadConfigEntity(
+                    standId,
+                    generateDeviceToken(stand.getNumber()),
+                    1,
+                    now
+            );
+            configRepository.insertIfAbsent(candidate);
+            return configRepository.findByIdOptional(standId).orElseGet(() -> {
+                configRepository.persist(candidate);
+                return candidate;
+            });
+        });
+        ensureDefaultSlots(stand);
+        return new LockedStandKeypad(stand, config);
+    }
+
+    private void ensureDefaultSlots(StandEntity stand) {
+        UUID standId = stand.getId();
+        Instant now = Instant.now();
         List<StandKeypadSlotEntity> existingSlots = slotRepository.findAllByStandIdOrderBySlotNumberAsc(standId);
         if (existingSlots.isEmpty()) {
             List<MenuItemEntity> menuItems = stand.getMenuItems();
@@ -764,7 +835,7 @@ public class StandKeypadService {
                         defaultMenuItemId,
                         now
                 );
-                slotRepository.save(slotEntity);
+                slotRepository.persist(slotEntity);
             }
         } else if (existingSlots.size() < MAX_SLOTS) {
             Set<Integer> present = existingSlots.stream()
@@ -772,7 +843,7 @@ public class StandKeypadService {
                     .collect(Collectors.toSet());
             for (int slotNum = 1; slotNum <= MAX_SLOTS; slotNum++) {
                 if (!present.contains(slotNum)) {
-                    slotRepository.save(new StandKeypadSlotEntity(
+                    slotRepository.persist(new StandKeypadSlotEntity(
                             UUID.randomUUID(),
                             standId,
                             slotNum,
@@ -782,8 +853,16 @@ public class StandKeypadService {
                 }
             }
         }
+    }
 
-        return config;
+    private List<StandStaffRole> resolveUserPermissionsForStand(
+            StandEntity stand,
+            String deviceToken
+    ) {
+        StandKeypadConfigEntity config = configRepository != null
+                ? configRepository.findByIdOptional(stand.getId()).orElse(null)
+                : null;
+        return resolveUserPermissionsForStand(stand, deviceToken, config);
     }
 
     private KeypadStateView buildKeypadStateView(
@@ -945,21 +1024,11 @@ public class StandKeypadService {
         );
     }
 
-    private List<StandStaffRole> resolveUserPermissionsForStand(
-            StandEntity stand,
-            String deviceToken
-    ) {
-        StandKeypadConfigEntity config = configRepository != null
-                ? configRepository.findById(stand.getId()).orElse(null)
-                : null;
-        return resolveUserPermissionsForStand(stand, deviceToken, config);
-    }
-
     /**
      * Risolve i ruoli operativi dell'utente corrente (o dell'ESP32 tramite `X-Device-Token`)
      * per una specifica cantina:
-     * 1. Se `X-Device-Token` corrisponde al `deviceToken` della cantina -> abilita `CASHIER`, `KITCHEN`, `DELIVERY`, `VIEWER`.
-     * 2. Se l'utente ha ruolo globale Keycloak `ADMIN` o `MEZZ` -> abilita tutti i ruoli incluso `OWNER`.
+     * 1. Se `X-Device-Token` corrisponde in tempo costante al `deviceToken` della cantina -> abilita `CASHIER`, `KITCHEN`, `DELIVERY`, `VIEWER`.
+     * 2. Se l'utente ha ruolo globale Keycloak verificato crittograficamente (`ROLE_ADMIN` o `ROLE_MEZZ`) -> abilita tutti i ruoli incluso `OWNER`.
      * 3. Se l'utente è proprietario della cantina (`StandOwnerEntity` per username/email/nome) -> abilita tutti i ruoli incluso `OWNER`.
      * 4. Se l'utente è registrato in `stand_staff_permissions` (es. `maria-chiara` -> `CASHIER`,
      * `scricci` -> `DELIVERY`, `lisa-la` -> `VIEWER`) -> restituisce i ruoli assegnati (aggiungendo sempre `VIEWER` per poter leggere lo stato della cantina).
@@ -969,9 +1038,7 @@ public class StandKeypadService {
             String deviceToken,
             StandKeypadConfigEntity config
     ) {
-        if (deviceToken != null && !deviceToken.isBlank() && config != null
-                && config.getDeviceToken() != null
-                && config.getDeviceToken().equals(deviceToken.trim())) {
+        if (config != null && constantTimeTokenMatches(config.getDeviceToken(), deviceToken)) {
             return List.of(
                     StandStaffRole.CASHIER,
                     StandStaffRole.KITCHEN,
@@ -981,10 +1048,8 @@ public class StandKeypadService {
         }
 
         AuditUser currentUser = resolveAuditUser();
-        Set<String> jwtRoles = extractJwtRolesFromRequest();
 
-        if (jwtRoles.contains("ADMIN") || jwtRoles.contains("ROLE_ADMIN")
-                || jwtRoles.contains("MEZZ") || jwtRoles.contains("ROLE_MEZZ")) {
+        if (hasVerifiedGlobalAdminRole()) {
             return List.of(
                     StandStaffRole.OWNER,
                     StandStaffRole.CASHIER,
@@ -1037,6 +1102,9 @@ public class StandKeypadService {
         }
 
         return new ArrayList<>(roles);
+    }
+
+    private record LockedStandKeypad(StandEntity stand, StandKeypadConfigEntity config) {
     }
 
     private boolean isStandOwnerMatch(StandEntity stand, String usernameLower) {

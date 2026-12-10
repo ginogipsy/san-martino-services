@@ -310,17 +310,7 @@ class StandSearchServiceTest {
 
         // Simula 40 click sul piatto della Cantina Due
         StandInteractionEventRepository.MenuItemClickAggregation clickAgg =
-                new StandInteractionEventRepository.MenuItemClickAggregation() {
-                    @Override
-                    public UUID getMenuItemId() {
-                        return amatriciana2.getId();
-                    }
-
-                    @Override
-                    public long getClickCount() {
-                        return 40L;
-                    }
-                };
+                new StandInteractionEventRepository.MenuItemClickAggregation(amatriciana2.getId(), 40L);
         when(interactionEventRepository.findAllMenuItemClickCounts()).thenReturn(List.of(clickAgg));
 
         List<StandService.StandSearchHit> hits = service.searchStands("  Amatriciana! ", MenuKind.FOOD, true);
@@ -332,7 +322,7 @@ class StandSearchServiceTest {
 
         // Verifica che la ricerca sia stata salvata in stand_search_logs
         ArgumentCaptor<StandSearchLogEntity> logCaptor = ArgumentCaptor.forClass(StandSearchLogEntity.class);
-        verify(searchLogRepository).save(logCaptor.capture());
+        verify(searchLogRepository).persist(logCaptor.capture());
         StandSearchLogEntity savedLog = logCaptor.getValue();
         assertThat(savedLog.getRawQuery()).isEqualTo("Amatriciana!");
         assertThat(savedLog.getNormalizedQuery()).isEqualTo("amatriciana");
@@ -354,10 +344,10 @@ class StandSearchServiceTest {
         );
         StandEntity cantina = stand(4, "La Polenteria", "Polenta", piatto);
         when(repository.findAllByOrderByNumberAsc()).thenReturn(List.of(cantina));
-        when(repository.findById(cantina.getId())).thenReturn(Optional.of(cantina));
+        when(repository.findByIdOptional(cantina.getId())).thenReturn(Optional.of(cantina));
 
         service.searchStands("a", null, false);
-        verify(searchLogRepository, never()).save(any());
+        verify(searchLogRepository, never()).persist(any(StandSearchLogEntity.class));
 
         service.recordInteraction(
                 cantina.getId(),
@@ -368,7 +358,7 @@ class StandSearchServiceTest {
 
         ArgumentCaptor<StandInteractionEventEntity> eventCaptor =
                 ArgumentCaptor.forClass(StandInteractionEventEntity.class);
-        verify(interactionEventRepository).save(eventCaptor.capture());
+        verify(interactionEventRepository).persist(eventCaptor.capture());
         StandInteractionEventEntity savedEvent = eventCaptor.getValue();
         assertThat(savedEvent.getStandId()).isEqualTo(cantina.getId());
         assertThat(savedEvent.getMenuItemId()).isEqualTo(piatto.getId());
@@ -394,77 +384,17 @@ class StandSearchServiceTest {
         when(interactionEventRepository.count()).thenReturn(28L);
 
         Instant now = Instant.now();
-        when(searchLogRepository.findTopSearchedQueries(any())).thenReturn(List.of(
-                new StandSearchLogRepository.SearchQueryAggregation() {
-                    @Override
-                    public String getQuery() {
-                        return "pasta";
-                    }
-
-                    @Override
-                    public long getSearchCount() {
-                        return 10L;
-                    }
-
-                    @Override
-                    public double getAvgResultsCount() {
-                        return 3.4;
-                    }
-
-                    @Override
-                    public Instant getLastSearchedAt() {
-                        return now;
-                    }
-                }
+        when(searchLogRepository.findTopSearchedQueries(anyInt())).thenReturn(List.of(
+                new StandSearchLogRepository.SearchQueryAggregation("pasta", 10L, 3.4, now)
         ));
-        when(searchLogRepository.findTopZeroResultQueries(any())).thenReturn(List.of(
-                new StandSearchLogRepository.SearchQueryAggregation() {
-                    @Override
-                    public String getQuery() {
-                        return "sushi";
-                    }
-
-                    @Override
-                    public long getSearchCount() {
-                        return 5L;
-                    }
-
-                    @Override
-                    public double getAvgResultsCount() {
-                        return 0.0;
-                    }
-
-                    @Override
-                    public Instant getLastSearchedAt() {
-                        return now;
-                    }
-                }
+        when(searchLogRepository.findTopZeroResultQueries(anyInt())).thenReturn(List.of(
+                new StandSearchLogRepository.SearchQueryAggregation("sushi", 5L, 0.0, now)
         ));
-        when(interactionEventRepository.findTopClickedMenuItems(any())).thenReturn(List.of(
-                new StandInteractionEventRepository.MenuItemClickAggregation() {
-                    @Override
-                    public UUID getMenuItemId() {
-                        return piatto.getId();
-                    }
-
-                    @Override
-                    public long getClickCount() {
-                        return 19L;
-                    }
-                }
+        when(interactionEventRepository.findTopClickedMenuItems(anyInt())).thenReturn(List.of(
+                new StandInteractionEventRepository.MenuItemClickAggregation(piatto.getId(), 19L)
         ));
-        when(interactionEventRepository.findTopClickedStands(any())).thenReturn(List.of(
-                new StandInteractionEventRepository.StandClickAggregation() {
-                    @Override
-                    public UUID getStandId() {
-                        return cantina.getId();
-                    }
-
-                    @Override
-                    public long getInteractionCount() {
-                        return 28L;
-                    }
-                }
+        when(interactionEventRepository.findTopClickedStands(anyInt())).thenReturn(List.of(
+                new StandInteractionEventRepository.StandClickAggregation(cantina.getId(), 28L)
         ));
 
         StandService.AnalyticsSummaryView summary = service.getAnalyticsSummary(10);
@@ -506,9 +436,8 @@ class StandSearchServiceTest {
         StandEntity cantina1 = stand(1, "Cantina Uno", "Pizzelle", pizzella1);
         StandEntity cantina2 = stand(2, "Cantina Due", "Pizzelle", pizzella2);
 
-        when(repository.findById(cantina2.getId())).thenReturn(Optional.of(cantina2));
+        when(repository.findByIdOptional(cantina2.getId())).thenReturn(Optional.of(cantina2));
         when(auditUserResolver.resolveUser()).thenReturn(new AuditUser("user-123", "francesco"));
-        when(reviewRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // 1. Invio recensione da utente autenticato -> stato iniziale PENDING
         FestivalReviewEntity created = service.createReview(
@@ -527,7 +456,7 @@ class StandSearchServiceTest {
         assertThat(created.getRating()).isEqualTo(5);
 
         // 2. Moderazione della recensione -> APPROVED
-        when(reviewRepository.findById(created.getId())).thenReturn(Optional.of(created));
+        when(reviewRepository.findByIdOptional(created.getId())).thenReturn(Optional.of(created));
         when(auditUserResolver.resolveUser()).thenReturn(new AuditUser("mod-1", "moderatore_arce"));
 
         FestivalReviewEntity moderated = service.moderateReview(
@@ -543,22 +472,7 @@ class StandSearchServiceTest {
         // 3. Il rating medio approvato (5.0 stelle) assegna un boost (+20 punti) al piatto di Cantina Due
         when(repository.findAllByOrderByNumberAsc()).thenReturn(List.of(cantina1, cantina2));
         when(reviewRepository.findApprovedMenuItemRatings()).thenReturn(List.of(
-                new FestivalReviewRepository.TargetRatingAggregation() {
-                    @Override
-                    public UUID getTargetId() {
-                        return pizzella2.getId();
-                    }
-
-                    @Override
-                    public double getAvgRating() {
-                        return 5.0;
-                    }
-
-                    @Override
-                    public long getReviewCount() {
-                        return 4L;
-                    }
-                }
+                new FestivalReviewRepository.TargetRatingAggregation(pizzella2.getId(), 5.0, 4L)
         ));
 
         List<StandService.StandSearchHit> hits = service.searchStands("pizzella", MenuKind.FOOD, false);
@@ -577,7 +491,7 @@ class StandSearchServiceTest {
         service.addFavoriteStand(standId);
 
         ArgumentCaptor<UserFavoriteStandEntity> favCaptor = ArgumentCaptor.forClass(UserFavoriteStandEntity.class);
-        verify(favoriteStandRepository).save(favCaptor.capture());
+        verify(favoriteStandRepository).persist(favCaptor.capture());
         UserFavoriteStandEntity savedFav = favCaptor.getValue();
         assertThat(savedFav.getUserId()).isEqualTo("user-42");
         assertThat(savedFav.getUsername()).isEqualTo("helloworld");
@@ -647,29 +561,34 @@ class StandSearchServiceTest {
                 OwnerRole.PRIMARY
         ));
 
-        when(repository.findById(ginoCantina.getId())).thenReturn(Optional.of(ginoCantina));
+        when(repository.findByIdOptional(ginoCantina.getId())).thenReturn(Optional.of(ginoCantina));
         when(repository.findAllByOrderByNumberAsc()).thenReturn(List.of(ginoCantina));
 
         java.util.concurrent.atomic.AtomicReference<StandKeypadConfigEntity> savedConfig =
                 new java.util.concurrent.atomic.AtomicReference<>();
-        when(configRepo.findById(ginoCantina.getId())).thenAnswer(inv -> Optional.ofNullable(savedConfig.get()));
-        when(configRepo.save(any())).thenAnswer(inv -> {
+        when(configRepo.findByIdOptional(ginoCantina.getId())).thenAnswer(inv -> Optional.ofNullable(savedConfig.get()));
+        when(configRepo.findByIdForUpdate(ginoCantina.getId())).thenAnswer(inv -> Optional.ofNullable(savedConfig.get()));
+        when(configRepo.insertIfAbsent(any(StandKeypadConfigEntity.class))).thenAnswer(inv -> {
+            StandKeypadConfigEntity c = inv.getArgument(0);
+            return savedConfig.compareAndSet(null, c);
+        });
+        lenient().doAnswer(inv -> {
             StandKeypadConfigEntity c = inv.getArgument(0);
             savedConfig.set(c);
-            return c;
-        });
+            return null;
+        }).when(configRepo).persist(any(StandKeypadConfigEntity.class));
 
         List<StandKeypadSlotEntity> storedSlots = new java.util.ArrayList<>();
         when(slotRepo.findAllByStandIdOrderBySlotNumberAsc(ginoCantina.getId()))
                 .thenAnswer(inv -> storedSlots.stream()
                         .sorted(java.util.Comparator.comparingInt(StandKeypadSlotEntity::getSlotNumber))
                         .toList());
-        when(slotRepo.save(any())).thenAnswer(inv -> {
+        doAnswer(inv -> {
             StandKeypadSlotEntity s = inv.getArgument(0);
             storedSlots.removeIf(existing -> existing.getSlotNumber() == s.getSlotNumber());
             storedSlots.add(s);
-            return s;
-        });
+            return null;
+        }).when(slotRepo).persist(any(StandKeypadSlotEntity.class));
 
         List<StandStaffPermissionEntity> storedPerms = new java.util.ArrayList<>();
         when(permRepo.findAllByStandIdOrderByUsernameAscPermissionAsc(ginoCantina.getId()))
@@ -682,11 +601,11 @@ class StandSearchServiceTest {
                             .filter(p -> p.getUsername().equalsIgnoreCase(u) && p.getPermission() == r)
                             .findFirst();
                 });
-        when(permRepo.save(any())).thenAnswer(inv -> {
+        doAnswer(inv -> {
             StandStaffPermissionEntity p = inv.getArgument(0);
             storedPerms.add(p);
-            return p;
-        });
+            return null;
+        }).when(permRepo).persist(any(StandStaffPermissionEntity.class));
 
         List<StandOrderEntity> storedOrders = new java.util.ArrayList<>();
         when(orderRepo.findAllByStandIdAndStatusInOrderByOrderNumberAsc(eq(ginoCantina.getId()), any()))
@@ -703,12 +622,12 @@ class StandSearchServiceTest {
                         .sorted(java.util.Comparator.comparingInt(StandOrderEntity::getOrderNumber).reversed())
                         .limit(10)
                         .toList());
-        when(orderRepo.save(any())).thenAnswer(inv -> {
+        doAnswer(inv -> {
             StandOrderEntity o = inv.getArgument(0);
             storedOrders.removeIf(existing -> existing.getId().equals(o.getId()));
             storedOrders.add(o);
-            return o;
-        });
+            return null;
+        }).when(orderRepo).persist(any(StandOrderEntity.class));
 
         // 1. Francesco Grossi (Stand Owner di gino-cantina) configura i 10 slot e assegna i ruoli:
         //    - maria-chiara -> CASHIER (cassa)
@@ -822,7 +741,7 @@ class StandSearchServiceTest {
         // 6. Maria-Chiara (CASHIER) annulla il singolo Ordine #2 rimasto in coda ->
         //    le porzioni di Piatto 2 (Arrosticini) tornano automaticamente da 29 a 30!
         UUID order2Id = afterDeliverWine.activeOrders().get(0).id();
-        when(orderRepo.findById(order2Id)).thenAnswer(inv ->
+        when(orderRepo.findByIdOptional(order2Id)).thenAnswer(inv ->
                 storedOrders.stream().filter(o -> o.getId().equals(order2Id)).findFirst()
         );
         assertThat(piatto2.getAvailablePlates()).isEqualTo(29);
@@ -941,7 +860,7 @@ class StandSearchServiceTest {
         ledZeppelin.addMenuItem(polenta2025);
 
         when(repository.findAllByOrderByNumberAsc()).thenReturn(List.of(ledZeppelin));
-        when(repository.findById(ledZeppelin.getId())).thenReturn(Optional.of(ledZeppelin));
+        when(repository.findByIdOptional(ledZeppelin.getId())).thenReturn(Optional.of(ledZeppelin));
 
         // 1. Consultazione per edizione: 2026 restituisce solo i 2 item del 2026, 2025 restituisce i 3 item del 2025,
         //    2024 non include la cantina se includeNonParticipating=false

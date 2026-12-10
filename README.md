@@ -26,8 +26,8 @@ Monorepo Maven multi-modulo per il backend dell'ecosistema **"Le Cantine di San 
 gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
   ├─→ auth-service          (Quarkus 3.40 LTS — 100% Stateless BFF / ACL davanti a Keycloak 26 su /v1/auth)
   ├─→ events-service        (Quarkus 3.40 LTS + PostgreSQL 17 — edizioni della festa UPCOMING / PAST)
-  ├─→ stands-service        (PostgreSQL — cantine multi-edizione, menu, ricerca fuzzy,
-  │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT)
+  ├─→ stands-service        (Quarkus 3.40 LTS + PostgreSQL 17 + Caffeine — cantine multi-edizione, menu, ricerca fuzzy,
+  │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT ESP32)
   ├─→ saga-orchestrator     (PostgreSQL + Kafka producer — creazione evento + cantine con compensazione)
   ├─→ audit-service         (Quarkus 3.40 LTS + PostgreSQL 17 + SmallRye Kafka + DLQ — audit log RBAC ROLE_ADMIN)
   └─→ notifications-service (Quarkus 3.40 LTS + SmallRye Kafka + DLQ + FCM — notifiche push)
@@ -53,9 +53,11 @@ affiancato da **`common-observability`** per i moduli Spring Boot residui.
 - ✅ `events-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 4): CRUD API-First edizioni (`2014`–`2026`, `UPCOMING` /
   `PAST`), Hibernate ORM Panache (`PanacheRepositoryBase`), Agroal PostgreSQL 17, Flyway 12, `@RunOnVirtualThread`,
   `@Auditable` ed errori RFC 7807
-- ✅ `stands-service` — cantine multi-evento (`stand_event_participations`), menu per edizione e continuità storica delle
-  recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione recensioni, preferiti, gestione staff e
-  coda ordini per pulsantiera a 3 postazioni (`CASHIER`, `KITCHEN`, `DELIVERY`)
+- ✅ `stands-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 6): cantine multi-evento (`stand_event_participations`),
+  menu per edizione e continuità storica recensioni, ricerca intelligente con sinonimi/fuzzy e analytics, moderazione
+  recensioni, preferiti, gestione staff e coda ordini per pulsantiera ESP32 a 3 postazioni (`CASHIER`, `KITCHEN`,
+  `DELIVERY`) con Panache PostgreSQL 17, cache Caffeine, OIDC + `X-Device-Token` constant-time, lock `PESSIMISTIC_WRITE`
+  su Virtual Threads ed errori RFC 7807
 - ✅ `saga-orchestrator` — saga distribuita `create-event-with-stands` con compensazione automatica ed eventi Kafka
 - ✅ `notifications-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 5): consumer SmallRye Reactive Messaging
   `sanmartino.saga.events` (`@Incoming` + `@RunOnVirtualThread`, commit `throttled`, DLQ `sanmartino.saga.events.dlq`) e
@@ -80,8 +82,9 @@ Ideale per lo sviluppo quotidiano, aggiunta di feature e debug con breakpoint da
 #    I microservizi applicativi sono sul profilo "apps" e non vengono avviati come container di default.
 docker compose up -d
 
-# 2. Avvia il microservizio desiderato da IntelliJ (o via ./mvnw spring-boot:run):
-#    - Esegui ad esempio StandsApplication, EventsApplication o GatewayApplication
+# 2. Avvia il microservizio desiderato da IntelliJ o da CLI:
+#    - Servizi Quarkus (live-coding): ./mvnw -pl stands-service quarkus:dev (o events-service, auth-service, ecc.)
+#    - Servizi Spring Boot residui: GatewayApplication o SagaApplication
 #    - Il servizio recupera i segreti da Vault su http://localhost:8200 e si collega al proprio PostgreSQL locale
 ```
 

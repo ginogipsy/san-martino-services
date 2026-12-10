@@ -32,9 +32,11 @@ vault kv put secret/events-service \
     quarkus.datasource.password="$EVENTS_DB_PASSWORD"
 
 vault kv put secret/stands-service \
-    spring.datasource.url=jdbc:postgresql://postgres-stands:5432/stands \
-    spring.datasource.username=stands \
-    spring.datasource.password="$STANDS_DB_PASSWORD"
+    quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-stands:5432/stands \
+    quarkus.datasource.username=stands \
+    quarkus.datasource.password="$STANDS_DB_PASSWORD" \
+    quarkus.oidc.auth-server-url=http://keycloak:8080/realms/san-martino \
+    kafka.bootstrap.servers=kafka:9092
 
 vault kv put secret/saga-orchestrator \
     spring.datasource.url=jdbc:postgresql://postgres-saga:5432/saga \

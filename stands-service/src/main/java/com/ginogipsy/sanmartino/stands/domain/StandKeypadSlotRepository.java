@@ -1,14 +1,21 @@
 package com.ginogipsy.sanmartino.stands.domain;
 
-import org.springframework.data.jpa.repository.JpaRepository;
+import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface StandKeypadSlotRepository extends JpaRepository<StandKeypadSlotEntity, UUID> {
+@ApplicationScoped
+public class StandKeypadSlotRepository implements PanacheRepositoryBase<StandKeypadSlotEntity, UUID> {
 
-    List<StandKeypadSlotEntity> findAllByStandIdOrderBySlotNumberAsc(UUID standId);
+    public List<StandKeypadSlotEntity> findAllByStandIdOrderBySlotNumberAsc(UUID standId) {
+        return list("standId", Sort.by("slotNumber", Sort.Direction.Ascending), standId);
+    }
 
-    Optional<StandKeypadSlotEntity> findByStandIdAndSlotNumber(UUID standId, int slotNumber);
+    public Optional<StandKeypadSlotEntity> findByStandIdAndSlotNumber(UUID standId, int slotNumber) {
+        return find("standId = ?1 AND slotNumber = ?2", standId, slotNumber).firstResultOptional();
+    }
 }

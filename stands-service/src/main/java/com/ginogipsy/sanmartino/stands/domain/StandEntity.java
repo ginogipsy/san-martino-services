@@ -1,9 +1,6 @@
 package com.ginogipsy.sanmartino.stands.domain;
 
 import jakarta.persistence.*;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -12,7 +9,6 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "stands")
-@EntityListeners(AuditingEntityListener.class)
 public class StandEntity {
 
     @Id
@@ -40,11 +36,9 @@ public class StandEntity {
     @Column(name = "longitude", nullable = false)
     private Double longitude;
 
-    @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -84,6 +78,27 @@ public class StandEntity {
         this.longitude = longitude;
     }
 
+    @PrePersist
+    void onPrePersist() {
+        Instant now = Instant.now();
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+    }
+
+    @PreUpdate
+    void onPreUpdate() {
+        this.updatedAt = Instant.now();
+    }
+
+    public void copyAuditTimestampsFrom(StandEntity source) {
+        if (source != null) {
+            this.createdAt = source.createdAt;
+            this.updatedAt = source.updatedAt;
+        }
+    }
+
     public void addOwner(StandOwnerEntity owner) {
         owners.add(owner);
         owner.setStand(this);
@@ -114,35 +129,85 @@ public class StandEntity {
         participation.setStand(null);
     }
 
-    public UUID getId() { return id; }
-    public void setId(UUID id) { this.id = id; }
+    public UUID getId() {
+        return id;
+    }
 
-    public Integer getNumber() { return number; }
-    public void setNumber(Integer number) { this.number = number; }
+    public void setId(UUID id) {
+        this.id = id;
+    }
 
-    public String getName() { return name; }
-    public void setName(String name) { this.name = name; }
+    public Integer getNumber() {
+        return number;
+    }
 
-    public String getDescriptionIt() { return descriptionIt; }
-    public void setDescriptionIt(String descriptionIt) { this.descriptionIt = descriptionIt; }
+    public void setNumber(Integer number) {
+        this.number = number;
+    }
 
-    public String getDescriptionEn() { return descriptionEn; }
-    public void setDescriptionEn(String descriptionEn) { this.descriptionEn = descriptionEn; }
+    public String getName() {
+        return name;
+    }
 
-    public Integer getFirstParticipationYear() { return firstParticipationYear; }
-    public void setFirstParticipationYear(Integer firstParticipationYear) { this.firstParticipationYear = firstParticipationYear; }
+    public void setName(String name) {
+        this.name = name;
+    }
 
-    public Double getLatitude() { return latitude; }
-    public void setLatitude(Double latitude) { this.latitude = latitude; }
+    public String getDescriptionIt() {
+        return descriptionIt;
+    }
 
-    public Double getLongitude() { return longitude; }
-    public void setLongitude(Double longitude) { this.longitude = longitude; }
+    public void setDescriptionIt(String descriptionIt) {
+        this.descriptionIt = descriptionIt;
+    }
 
-    public Instant getCreatedAt() { return createdAt; }
-    public Instant getUpdatedAt() { return updatedAt; }
+    public String getDescriptionEn() {
+        return descriptionEn;
+    }
 
-    public List<StandOwnerEntity> getOwners() { return owners; }
-    public List<MenuItemEntity> getMenuItems() { return menuItems; }
+    public void setDescriptionEn(String descriptionEn) {
+        this.descriptionEn = descriptionEn;
+    }
+
+    public Integer getFirstParticipationYear() {
+        return firstParticipationYear;
+    }
+
+    public void setFirstParticipationYear(Integer firstParticipationYear) {
+        this.firstParticipationYear = firstParticipationYear;
+    }
+
+    public Double getLatitude() {
+        return latitude;
+    }
+
+    public void setLatitude(Double latitude) {
+        this.latitude = latitude;
+    }
+
+    public Double getLongitude() {
+        return longitude;
+    }
+
+    public void setLongitude(Double longitude) {
+        this.longitude = longitude;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public List<StandOwnerEntity> getOwners() {
+        return owners;
+    }
+
+    public List<MenuItemEntity> getMenuItems() {
+        return menuItems;
+    }
 
     public List<StandEventParticipationEntity> getParticipations() {
         return participations;

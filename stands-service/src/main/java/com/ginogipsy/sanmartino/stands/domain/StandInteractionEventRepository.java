@@ -1,53 +1,66 @@
 package com.ginogipsy.sanmartino.stands.domain;
 
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
+import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.UUID;
 
-public interface StandInteractionEventRepository extends JpaRepository<StandInteractionEventEntity, UUID> {
+@ApplicationScoped
+public class StandInteractionEventRepository implements PanacheRepositoryBase<StandInteractionEventEntity, UUID> {
 
-    @Query("""
-            SELECT e.menuItemId AS menuItemId,
-                   COUNT(e) AS clickCount
-            FROM StandInteractionEventEntity e
-            WHERE e.menuItemId IS NOT NULL
-              AND e.interactionType = com.ginogipsy.sanmartino.stands.domain.StandInteractionType.MENU_ITEM_CLICK
-            GROUP BY e.menuItemId
-            ORDER BY COUNT(e) DESC
-            """)
-    List<MenuItemClickAggregation> findTopClickedMenuItems(Pageable pageable);
-
-    @Query("""
-            SELECT e.menuItemId AS menuItemId,
-                   COUNT(e) AS clickCount
-            FROM StandInteractionEventEntity e
-            WHERE e.menuItemId IS NOT NULL
-              AND e.interactionType = com.ginogipsy.sanmartino.stands.domain.StandInteractionType.MENU_ITEM_CLICK
-            GROUP BY e.menuItemId
-            """)
-    List<MenuItemClickAggregation> findAllMenuItemClickCounts();
-
-    @Query("""
-            SELECT e.standId AS standId,
-                   COUNT(e) AS interactionCount
-            FROM StandInteractionEventEntity e
-            GROUP BY e.standId
-            ORDER BY COUNT(e) DESC
-            """)
-    List<StandClickAggregation> findTopClickedStands(Pageable pageable);
-
-    interface MenuItemClickAggregation {
-        UUID getMenuItemId();
-
-        long getClickCount();
+    public List<MenuItemClickAggregation> findTopClickedMenuItems(int limit) {
+        return getEntityManager()
+                .createQuery("""
+                        SELECT new com.ginogipsy.sanmartino.stands.domain.StandInteractionEventRepository$MenuItemClickAggregation(
+                            e.menuItemId,
+                            COUNT(e)
+                        )
+                        FROM StandInteractionEventEntity e
+                        WHERE e.menuItemId IS NOT NULL
+                          AND e.interactionType = :interactionType
+                        GROUP BY e.menuItemId
+                        ORDER BY COUNT(e) DESC
+                        """, MenuItemClickAggregation.class)
+                .setParameter("interactionType", StandInteractionType.MENU_ITEM_CLICK)
+                .setMaxResults(Math.max(1, limit))
+                .getResultList();
     }
 
-    interface StandClickAggregation {
-        UUID getStandId();
+    public List<MenuItemClickAggregation> findAllMenuItemClickCounts() {
+        return getEntityManager()
+                .createQuery("""
+                        SELECT new com.ginogipsy.sanmartino.stands.domain.StandInteractionEventRepository$MenuItemClickAggregation(
+                            e.menuItemId,
+                            COUNT(e)
+                        )
+                        FROM StandInteractionEventEntity e
+                        WHERE e.menuItemId IS NOT NULL
+                          AND e.interactionType = :interactionType
+                        GROUP BY e.menuItemId
+                        """, MenuItemClickAggregation.class)
+                .setParameter("interactionType", StandInteractionType.MENU_ITEM_CLICK)
+                .getResultList();
+    }
 
-        long getInteractionCount();
+    public List<StandClickAggregation> findTopClickedStands(int limit) {
+        return getEntityManager()
+                .createQuery("""
+                        SELECT new com.ginogipsy.sanmartino.stands.domain.StandInteractionEventRepository$StandClickAggregation(
+                            e.standId,
+                            COUNT(e)
+                        )
+                        FROM StandInteractionEventEntity e
+                        GROUP BY e.standId
+                        ORDER BY COUNT(e) DESC
+                        """, StandClickAggregation.class)
+                .setMaxResults(Math.max(1, limit))
+                .getResultList();
+    }
+
+    public record MenuItemClickAggregation(UUID menuItemId, long clickCount) {
+    }
+
+    public record StandClickAggregation(UUID standId, long interactionCount) {
     }
 }

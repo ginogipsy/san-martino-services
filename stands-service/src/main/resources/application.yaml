@@ -1,103 +1,201 @@
-spring:
+quarkus:
   application:
     name: stands-service
-  config:
-    import: vault://
+  http:
+    port: ${STANDS_PORT:8082}
+    auth:
+      # Autenticazione lazy: consente l'accesso pubblico in lettura a /v1/stands/**,
+      # l'autenticazione hardware X-Device-Token per le 3 schede ESP32 della pulsantiera
+      # e risposte RFC 7807 `application/problem+json` su 401/403 tramite @ServerExceptionMapper.
+      proactive: false
+
+  # Validazione JWT / OIDC lato Resource Server verso Keycloak (ruoli normalizzati da KeycloakRoleAugmentor)
+  oidc:
+    auth-server-url: ${KEYCLOAK_ISSUER_URI:http://localhost:9080/realms/san-martino}
+    application-type: service
+    token:
+      issuer: any
+    roles:
+      role-claim-path: realm_access/roles
+
+  keycloak:
+    devservices:
+      enabled: false
+
+  # Datasource PostgreSQL 17 (pool Agroal ad alte prestazioni + readiness probe automatica su /q/health/ready)
   datasource:
-    url: ${STANDS_DB_URL} # Verrà da Vault o variabile d'ambiente
-    username: ${STANDS_DB_USER} # Verrà da Vault o variabile d'ambiente
-    password: ${STANDS_DB_PASSWORD} # Verrà da Vault o variabile d'ambiente
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC
+    db-kind: postgresql
+    jdbc:
+      min-size: 2
+      max-size: 12
+      acquisition-timeout: 5S
+
+  # Hibernate ORM 7.4 with Panache: nessun "open-in-view", validazione rigorosa dello schema governato da Flyway V1..V9
+  hibernate-orm:
+    schema-management:
+      strategy: validate
+    jdbc:
+      timezone: UTC
+
+  # Migrazioni schema e seed storico delle cantine, menu multi-edizione, recensioni e pulsantiere ("Le Cantine di San Martino" Arce)
   flyway:
-    enabled: true
-    locations: classpath:db/migration
+    migrate-at-start: true
     baseline-on-migrate: true
-  cloud:
-    vault:
-      host: localhost
-      port: 8200
-      scheme: http
-      authentication: TOKEN
-      token: my-root-token # ATTENZIONE: Non hardcodare in produzione! Usare variabili d'ambiente o altri metodi sicuri.
-      kv:
-        enabled: true
-        backend: secret
-        default-context: stands-service
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+    locations: db/migration
 
-server:
-  port: ${STANDS_PORT:8082}
+  # Cache in-memory Caffeine build-time (@CacheResult / @CacheInvalidateAll) con metriche Micrometer
+  cache:
+    caffeine:
+      metrics-enabled: true
+      standsList:
+        maximum-size: 500
+        expire-after-write: 15S
+      standDetail:
+        maximum-size: 500
+        expire-after-write: 15S
+      standQueueSnapshots:
+        maximum-size: 500
+        expire-after-write: 5S
+      standAnalytics:
+        maximum-size: 100
+        expire-after-write: 30S
+      standReviews:
+        maximum-size: 500
+        expire-after-write: 15S
 
-management:
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  opentelemetry:
-    tracing:
-      export:
-        otlp:
-          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-  metrics:
-    tags:
-      # Label comune a tutte le metriche: in Prometheus/Grafana distingue i servizi
-      # anche quando la stessa query aggrega piu' job.
-      application: ${spring.application.name}
-    distribution:
-      # Buckets sul timer delle richieste HTTP: senza istogramma Prometheus non puo'
-      # calcolare i quantili (il timer esporterebbe solo count, sum e max).
-      percentiles-histogram:
-        http.server.requests: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
-  endpoint:
+  # Vault: nessun DevService automatico; disabilita health check Vault per non legare la readiness del pod a riavvii di Vault
+  vault:
+    devservices:
+      enabled: false
     health:
-      show-details: when-authorized
+      enabled: false
 
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
-  api-docs:
-    path: /v3/api-docs
+  # Metriche Prometheus (/q/metrics) con tag `application=stands-service` e bucket istogramma da common-observability-quarkus
+  micrometer:
+    enabled: true
+    binder:
+      http-server:
+        enabled: true
+      jvm: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+        path: /q/metrics
 
-# --- Logging & observability ---------------------------------------------
-# L'aspect di logging (parametri, durata, esiti) e il correlation id arrivano da
-# common-observability, con i default della libreria. Le property configurabili
-# sono `sanmartino.observability.*`, documentate in docs/observability.md.
-logging:
-  level:
-    root: INFO
-    com.ginogipsy.sanmartino: DEBUG
-  # TraceId, SpanId e correlationId anche sulla console, dove il formato non e' JSON.
-  pattern:
-    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"
-  # File di log per servizio: e' la sorgente che Promtail spedisce a Loki.
-  # LOG_DIR e' relativo alla working directory del processo (IntelliJ usa la
-  # cartella del modulo, `mvnw spring-boot:run` la stessa).
-  file:
-    name: ${LOG_DIR:./logs}/${spring.application.name}.log
-  structured:
-    format:
-      # Console leggibile in sviluppo; con LOG_CONSOLE_FORMAT=ecs diventa JSON,
-      # utile quando il servizio gira in container e i log escono su stdout.
-      console: ${LOG_CONSOLE_FORMAT:}
-      # Elastic Common Schema: JSON con `log.level`, `service.name`, `message` e
-      # le chiavi MDC (correlationId, operation, durationMs, outcome) come campi.
-      file: ecs
-    ecs:
-      service:
-        name: ${spring.application.name}
-        version: ${LOG_SERVICE_VERSION:0.0.1}
-        environment: ${LOG_ENVIRONMENT:local}
+  # Tracing distribuito OpenTelemetry (protocollo nativo OTLP gRPC su Vert.x verso Tempo:4317)
+  otel:
+    service:
+      name: stands-service
+    traces:
+      sampler:
+        ~: traceidratio
+        arg: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    exporter:
+      otlp:
+        traces:
+          protocol: grpc
+          endpoint: ${QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4317}
+
+  # Logging strutturato ECS JSON (compatibile con Promtail, Grafana Alloy e Loki)
+  log:
+    level: INFO
+    category:
+      "com.ginogipsy.sanmartino":
+        level: ${SANMARTINO_LOG_LEVEL:DEBUG}
+      "org.apache.kafka":
+        level: WARN
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [stands-service,%X{traceId},%X{spanId},%X{correlationId}] (%t) %s%e%n"
+      json:
+        enabled: ${QUARKUS_LOG_CONSOLE_JSON:false}
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+    file:
+      enabled: ${QUARKUS_LOG_FILE_ENABLED:true}
+      path: ${LOG_DIR:./logs}/stands-service.log
+      json:
+        enabled: true
+        log-format: ecs
+        mdc:
+          flat-fields: true
+        additional-field:
+          "service.environment":
+            value: ${LOG_ENVIRONMENT:local}
+
+sanmartino:
+  observability:
+    logging:
+      expected-exception-suffixes: NotFoundException,ConflictException,BadRequestException,ValidationException,DeniedException,ForbiddenException,UnauthorizedException
+
+# --- Profili Quarkus (%dev, %prod, %test) -----------------------------------
+# NB: `quarkus.datasource.jdbc.url` e `kafka.bootstrap.servers` sono definiti solo in %dev e %prod
+# (e sovrascritti dai secret KV di Vault `secret/stands-service`). In %test `jdbc.url` resta omesso
+# cosi' Quarkus Dev Services avvia automaticamente PostgreSQL 17 isolato (Testcontainers) senza Vault.
+"%dev":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${STANDS_DB_USER:stands}
+      password: ${STANDS_DB_PASSWORD:stands}
+      jdbc:
+        url: ${STANDS_DB_URL:jdbc:postgresql://localhost:5434/stands}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://localhost:8200}
+      secret-config-kv-path: stands-service
+      authentication:
+        client-token: ${QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN:my-root-token}
+
+"%prod":
+  kafka:
+    bootstrap:
+      servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+  quarkus:
+    datasource:
+      devservices:
+        enabled: false
+      username: ${STANDS_DB_USER:stands}
+      password: ${STANDS_DB_PASSWORD:stands}
+      jdbc:
+        url: ${STANDS_DB_URL:jdbc:postgresql://postgres-stands:5432/stands}
+    log:
+      console:
+        json:
+          enabled: ${QUARKUS_LOG_CONSOLE_JSON:true}
+      file:
+        enabled: ${QUARKUS_LOG_FILE_ENABLED:false}
+    vault:
+      url: ${QUARKUS_VAULT_URL:http://vault:8200}
+      secret-config-kv-path: stands-service
+
+"%test":
+  sanmartino:
+    observability:
+      audit:
+        enabled: false
+  quarkus:
+    http:
+      test-port: 0
+    oidc:
+      tenant-enabled: false
+    datasource:
+      devservices:
+        enabled: true
+        image-name: postgres:17-alpine
+    otel:
+      sdk:
+        disabled: true
+    log:
+      file:
+        enabled: false
+      console:
+        json:
+          enabled: false

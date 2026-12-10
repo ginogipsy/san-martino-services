@@ -29,7 +29,7 @@ scrape_configs:
       - targets: ['host.docker.internal:8081']
 
   - job_name: stands-service
-    metrics_path: /actuator/prometheus
+    metrics_path: /q/metrics
     static_configs:
       - targets: ['host.docker.internal:8082']
 

@@ -1,16 +1,25 @@
 package com.ginogipsy.sanmartino.stands.domain;
 
-import org.springframework.data.jpa.repository.JpaRepository;
+import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface UserFavoriteStandRepository extends JpaRepository<UserFavoriteStandEntity, UUID> {
+@ApplicationScoped
+public class UserFavoriteStandRepository implements PanacheRepositoryBase<UserFavoriteStandEntity, UUID> {
 
-    List<UserFavoriteStandEntity> findAllByUserIdOrderByCreatedAtDesc(String userId);
+    public List<UserFavoriteStandEntity> findAllByUserIdOrderByCreatedAtDesc(String userId) {
+        return list("userId", Sort.by("createdAt", Sort.Direction.Descending), userId);
+    }
 
-    Optional<UserFavoriteStandEntity> findByUserIdAndStandId(String userId, UUID standId);
+    public Optional<UserFavoriteStandEntity> findByUserIdAndStandId(String userId, UUID standId) {
+        return find("userId = ?1 AND standId = ?2", userId, standId).firstResultOptional();
+    }
 
-    void deleteByUserIdAndStandId(String userId, UUID standId);
+    public void deleteByUserIdAndStandId(String userId, UUID standId) {
+        delete("userId = ?1 AND standId = ?2", userId, standId);
+    }
 }

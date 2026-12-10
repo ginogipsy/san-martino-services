@@ -1,17 +1,17 @@
 package com.ginogipsy.sanmartino.stands.service;
 
+import com.ginogipsy.sanmartino.observability.Logged;
 import com.ginogipsy.sanmartino.observability.audit.AuditUserResolver;
 import com.ginogipsy.sanmartino.observability.audit.AuditUserResolver.AuditUser;
 import com.ginogipsy.sanmartino.observability.audit.Auditable;
-import com.ginogipsy.sanmartino.stands.StandsConfig;
+import com.ginogipsy.sanmartino.stands.config.StandsCacheNames;
 import com.ginogipsy.sanmartino.stands.domain.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.annotation.Caching;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import io.quarkus.cache.CacheInvalidateAll;
+import io.quarkus.cache.CacheResult;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import org.hibernate.Hibernate;
 
 import java.time.Instant;
 import java.util.List;
@@ -19,16 +19,42 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-@Service
+@Logged
+@ApplicationScoped
 public class StandService {
 
-    private final StandRepository repository;
-    private final StandSearchLogRepository searchLogRepository;
-    private final StandInteractionEventRepository interactionEventRepository;
-    private final FestivalReviewRepository reviewRepository;
-    private final UserFavoriteStandRepository favoriteStandRepository;
-    private final StandOrderRepository orderRepository;
-    private final AuditUserResolver auditUserResolver;
+    /**
+     * Dizionario sinonimi e categorie gastronomiche tipiche della festa di San Martino:
+     * espande la ricerca dell'utente e arricchisce automaticamente le keyword dei piatti.
+     */
+    private static final Map<String, java.util.Set<String>> CULINARY_SYNONYMS = Map.ofEntries(
+            Map.entry("pasta", java.util.Set.of("primo", "bucatini", "fettuccine", "rigatoni", "spaghetti", "penne", "maccheroni", "sagnozzi", "tonnarelli", "strozzapreti")),
+            Map.entry("primo", java.util.Set.of("pasta", "gnocchi", "polenta", "zuppa", "minestra", "fettuccine", "bucatini", "sagnozzi", "risotto")),
+            Map.entry("amatriciana", java.util.Set.of("pasta", "primo", "sugo", "guanciale", "pecorino", "bucatini", "pomodoro")),
+            Map.entry("carbonara", java.util.Set.of("pasta", "primo", "guanciale", "pecorino", "uovo")),
+            Map.entry("cacio", java.util.Set.of("pasta", "primo", "pepe", "pecorino", "formaggio")),
+            Map.entry("gnocchi", java.util.Set.of("primo", "patate", "pasta")),
+            Map.entry("polenta", java.util.Set.of("primo", "mais", "salsiccia", "spuntature", "sugo")),
+            Map.entry("carne", java.util.Set.of("secondo", "salsiccia", "arrosticini", "braciola", "maiale", "pecora", "abbacchio", "spezzatino", "trippa", "guanciale", "pancetta", "porchetta")),
+            Map.entry("secondo", java.util.Set.of("carne", "salsiccia", "arrosticini", "porchetta", "trippa", "spezzatino")),
+            Map.entry("salsiccia", java.util.Set.of("carne", "secondo", "maiale", "brace")),
+            Map.entry("arrosticini", java.util.Set.of("carne", "secondo", "pecora", "brace", "spiedini")),
+            Map.entry("panino", java.util.Set.of("pane", "panini", "bruschetta", "bruschette", "pizzella", "pizzelle", "fritto")),
+            Map.entry("pizzelle", java.util.Set.of("pizzella", "fritto", "pasta fritta")),
+            Map.entry("castagne", java.util.Set.of("castagna", "caldarroste", "lesse", "arrostite", "brace", "autunno")),
+            Map.entry("caldarroste", java.util.Set.of("castagne", "castagna", "arrostite", "brace")),
+            Map.entry("tartufo", java.util.Set.of("tartufi", "nero", "bianco")),
+            Map.entry("vino", java.util.Set.of("rosso", "bianco", "novello", "calice", "bottiglia", "cesanese", "cabernet", "merlot", "passerina", "malvasia")),
+            Map.entry("birra", java.util.Set.of("artigianale", "bionda", "rossa", "ipa", "spina")),
+            Map.entry("dolce", java.util.Set.of("dolci", "dessert", "ciambella", "crostata", "torta", "biscotti", "nutella", "cioccolato"))
+    );
+    private StandRepository repository;
+    private StandSearchLogRepository searchLogRepository;
+    private StandInteractionEventRepository interactionEventRepository;
+    private FestivalReviewRepository reviewRepository;
+    private UserFavoriteStandRepository favoriteStandRepository;
+    private StandOrderRepository orderRepository;
+    private AuditUserResolver auditUserResolver;
 
     public StandService(StandRepository repository) {
         this(repository, null, null, null, null, null, null);
@@ -63,23 +89,8 @@ public class StandService {
         this(repository, searchLogRepository, interactionEventRepository, reviewRepository, favoriteStandRepository, null, auditUserResolver);
     }
 
-    @Autowired
-    public StandService(
-            StandRepository repository,
-            StandSearchLogRepository searchLogRepository,
-            StandInteractionEventRepository interactionEventRepository,
-            FestivalReviewRepository reviewRepository,
-            UserFavoriteStandRepository favoriteStandRepository,
-            StandOrderRepository orderRepository,
-            AuditUserResolver auditUserResolver
-    ) {
-        this.repository = repository;
-        this.searchLogRepository = searchLogRepository;
-        this.interactionEventRepository = interactionEventRepository;
-        this.reviewRepository = reviewRepository;
-        this.favoriteStandRepository = favoriteStandRepository;
-        this.orderRepository = orderRepository;
-        this.auditUserResolver = auditUserResolver;
+    StandService() {
+        // Richiesto da Quarkus ArC per la generazione build-time del client proxy @ApplicationScoped
     }
 
     public static final UUID DEFAULT_EVENT_ID = MenuItemEntity.DEFAULT_EVENT_ID;
@@ -109,6 +120,25 @@ public class StandService {
                 .anyMatch(p -> resolved.equals(p.getEventId()));
     }
 
+    @Inject
+    public StandService(
+            StandRepository repository,
+            StandSearchLogRepository searchLogRepository,
+            StandInteractionEventRepository interactionEventRepository,
+            FestivalReviewRepository reviewRepository,
+            UserFavoriteStandRepository favoriteStandRepository,
+            StandOrderRepository orderRepository,
+            AuditUserResolver auditUserResolver
+    ) {
+        this.repository = repository;
+        this.searchLogRepository = searchLogRepository;
+        this.interactionEventRepository = interactionEventRepository;
+        this.reviewRepository = reviewRepository;
+        this.favoriteStandRepository = favoriteStandRepository;
+        this.orderRepository = orderRepository;
+        this.auditUserResolver = auditUserResolver;
+    }
+
     static StandEntity projectStandForEvent(StandEntity source, UUID eventId) {
         UUID targetEventId = resolveEventId(eventId);
         StandEventParticipationEntity participation = source.getParticipations() == null
@@ -135,6 +165,7 @@ public class StandService {
                 lng
         );
         view.setActiveEventId(targetEventId);
+        view.copyAuditTimestampsFrom(source);
 
         if (source.getOwners() != null) {
             for (StandOwnerEntity owner : source.getOwners()) {
@@ -196,14 +227,13 @@ public class StandService {
         return view;
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(StandsConfig.CACHE_STANDS_LIST)
+    @Transactional
     public List<StandEntity> findAll() {
         return findAll(DEFAULT_EVENT_ID, false);
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(value = StandsConfig.CACHE_STANDS_LIST, key = "(#eventId != null ? #eventId.toString() : '2026') + ':' + #includeNonParticipating")
+    @Transactional
+    @CacheResult(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
     public List<StandEntity> findAll(UUID eventId, boolean includeNonParticipating) {
         UUID targetEventId = resolveEventId(eventId);
         List<StandEntity> stands = repository.findAllByOrderByNumberAsc();
@@ -219,37 +249,35 @@ public class StandService {
         return projected;
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(value = StandsConfig.CACHE_STAND_DETAIL, key = "#id")
+    @Transactional
     public StandEntity findById(UUID id) {
-        return findById(id, null);
+        return findById(id, DEFAULT_EVENT_ID);
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(value = StandsConfig.CACHE_STAND_DETAIL, key = "#id.toString() + ':' + (#eventId != null ? #eventId.toString() : '2026')")
+    @Transactional
+    @CacheResult(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
     public StandEntity findById(UUID id, UUID eventId) {
         StandEntity stand = loadManagedStand(id);
         return projectStandForEvent(stand, resolveEventId(eventId));
     }
 
     private StandEntity loadManagedStand(UUID id) {
-        StandEntity stand = repository.findById(id).orElseThrow(() -> new StandNotFoundException(id));
+        StandEntity stand = repository.findByIdOptional(id).orElseThrow(() -> new StandNotFoundException(id));
         materializeStandRelations(stand);
         return stand;
     }
 
     private void materializeStandRelations(StandEntity stand) {
-        stand.getOwners().size();
-        stand.getParticipations().size();
-        stand.getMenuItems().forEach(item -> item.getKeywords().size());
+        Hibernate.initialize(stand.getOwners());
+        Hibernate.initialize(stand.getParticipations());
+        Hibernate.initialize(stand.getMenuItems());
+        stand.getMenuItems().forEach(item -> Hibernate.initialize(item.getKeywords()));
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:CREATE",
             description = "'Creazione cantina: ' + #stand.name + ' (#' + #stand.number + ')'",
@@ -270,17 +298,15 @@ public class StandService {
                 stand.getLongitude()
         );
         stand.addParticipation(participation);
-        StandEntity saved = repository.save(stand);
-        materializeStandRelations(saved);
-        return projectStandForEvent(saved, targetEventId);
+        repository.persist(stand);
+        materializeStandRelations(stand);
+        return projectStandForEvent(stand, targetEventId);
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:UPDATE",
             description = "'Modifica cantina: ' + #update.name + ' (#' + #update.number + ')'",
@@ -291,11 +317,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:UPDATE",
             description = "'Modifica cantina: ' + #update.name + ' (#' + #update.number + ') per evento ' + #eventId",
@@ -343,11 +367,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:EDITION_UPSERT",
             description = "'Iscrizione/aggiornamento cantina ' + #id + ' all\\'edizione ' + #eventId",
@@ -358,11 +380,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:EDITION_DELETE",
             description = "'Rimozione partecipazione cantina ' + #id + ' dall\\'edizione ' + #eventId",
@@ -375,12 +395,12 @@ public class StandService {
         current.getMenuItems().removeIf(item -> targetEventId.equals(resolveEventId(item.getEventId())));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<MenuItemEntity> listMenuItems(UUID standId, MenuKind kindFilter) {
         return listMenuItems(standId, kindFilter, DEFAULT_EVENT_ID, false);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<MenuItemEntity> listMenuItems(UUID standId, MenuKind kindFilter, UUID eventId, boolean allEditions) {
         StandEntity stand = loadManagedStand(standId);
         UUID targetEventId = resolveEventId(eventId);
@@ -391,11 +411,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:DELETE",
             description = "'Eliminazione cantina: ' + #id",
@@ -409,11 +427,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:MENU_ITEM_ADD",
             description = "'Aggiunta piatto al menu: ' + #item.name + ' per cantina ' + #standId",
@@ -424,11 +440,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:MENU_ITEM_ADD",
             description = "'Aggiunta piatto al menu: ' + #item.name + ' per cantina ' + #standId + ' (evento ' + #eventId + ')'",
@@ -477,11 +491,9 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:MENU_ITEM_UPDATE",
             description = "'Modifica piatto menu: ' + #update.name + ' (' + #itemId + ') per cantina ' + #standId",
@@ -502,17 +514,15 @@ public class StandService {
         return current;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<StandOwnerEntity> listOwners(UUID standId) {
         return loadManagedStand(standId).getOwners();
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
-    })
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     @Auditable(
             action = "STAND:MENU_ITEM_DELETE",
             description = "'Eliminazione piatto menu: ' + #itemId + ' per cantina ' + #standId",
@@ -525,18 +535,6 @@ public class StandService {
                 .findFirst()
                 .orElseThrow(() -> new MenuItemNotFoundException(standId, itemId));
         stand.removeMenuItem(item);
-    }
-
-    @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true)
-    })
-    public StandOwnerEntity addOwner(UUID standId, StandOwnerEntity owner) {
-        StandEntity stand = loadManagedStand(standId);
-        owner.setId(UUID.randomUUID());
-        stand.addOwner(owner);
-        return owner;
     }
 
     public record StandSearchHit(StandEntity stand, List<MenuItemEntity> matchedItems, int score) {}
@@ -565,17 +563,13 @@ public class StandService {
     }
 
     @Transactional
-    @Caching(evict = {
-            @CacheEvict(value = StandsConfig.CACHE_STANDS_LIST, allEntries = true),
-            @CacheEvict(value = StandsConfig.CACHE_STAND_DETAIL, allEntries = true)
-    })
-    public void deleteOwner(UUID standId, UUID ownerId) {
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    public StandOwnerEntity addOwner(UUID standId, StandOwnerEntity owner) {
         StandEntity stand = loadManagedStand(standId);
-        StandOwnerEntity owner = stand.getOwners().stream()
-                .filter(o -> o.getId().equals(ownerId))
-                .findFirst()
-                .orElseThrow(() -> new OwnerNotFoundException(standId, ownerId));
-        stand.removeOwner(owner);
+        owner.setId(UUID.randomUUID());
+        stand.addOwner(owner);
+        return owner;
     }
 
     private static String truncate(String s, int maxLen) {
@@ -716,41 +710,27 @@ public class StandService {
             "fresco", "fresca", "servito", "servita", "servite", "fatto", "fatta", "fatte"
     );
 
-    /**
-     * Dizionario sinonimi e categorie gastronomiche tipiche della festa di San Martino:
-     * espande la ricerca dell'utente e arricchisce automaticamente le keyword dei piatti.
-     */
-    private static final java.util.Map<String, java.util.Set<String>> CULINARY_SYNONYMS = java.util.Map.ofEntries(
-            java.util.Map.entry("pasta", java.util.Set.of("primo", "bucatini", "fettuccine", "rigatoni", "spaghetti", "penne", "maccheroni", "sagnozzi", "tonnarelli", "strozzapreti")),
-            java.util.Map.entry("primo", java.util.Set.of("pasta", "gnocchi", "polenta", "zuppa", "minestra", "fettuccine", "bucatini", "sagnozzi", "risotto")),
-            java.util.Map.entry("amatriciana", java.util.Set.of("pasta", "primo", "sugo", "guanciale", "pecorino", "bucatini", "pomodoro")),
-            java.util.Map.entry("carbonara", java.util.Set.of("pasta", "primo", "guanciale", "pecorino", "uovo")),
-            java.util.Map.entry("cacio", java.util.Set.of("pasta", "primo", "pepe", "pecorino", "formaggio")),
-            java.util.Map.entry("gnocchi", java.util.Set.of("primo", "patate", "pasta")),
-            java.util.Map.entry("polenta", java.util.Set.of("primo", "mais", "salsiccia", "spuntature", "sugo")),
-            java.util.Map.entry("carne", java.util.Set.of("secondo", "salsiccia", "arrosticini", "braciola", "maiale", "pecora", "abbacchio", "spezzatino", "trippa", "guanciale", "pancetta", "porchetta")),
-            java.util.Map.entry("secondo", java.util.Set.of("carne", "salsiccia", "arrosticini", "porchetta", "trippa", "spezzatino")),
-            java.util.Map.entry("salsiccia", java.util.Set.of("carne", "secondo", "maiale", "brace")),
-            java.util.Map.entry("arrosticini", java.util.Set.of("carne", "secondo", "pecora", "brace", "spiedini")),
-            java.util.Map.entry("panino", java.util.Set.of("pane", "panini", "bruschetta", "bruschette", "pizzella", "pizzelle", "fritto")),
-            java.util.Map.entry("pizzelle", java.util.Set.of("pizzella", "fritto", "pasta fritta")),
-            java.util.Map.entry("castagne", java.util.Set.of("castagna", "caldarroste", "lesse", "arrostite", "brace", "autunno")),
-            java.util.Map.entry("caldarroste", java.util.Set.of("castagne", "castagna", "arrostite", "brace")),
-            java.util.Map.entry("tartufo", java.util.Set.of("tartufi", "nero", "bianco")),
-            java.util.Map.entry("vino", java.util.Set.of("rosso", "bianco", "novello", "calice", "bottiglia", "cesanese", "cabernet", "merlot", "passerina", "malvasia")),
-            java.util.Map.entry("birra", java.util.Set.of("artigianale", "bionda", "rossa", "ipa", "spina")),
-            java.util.Map.entry("dolce", java.util.Set.of("dolci", "dessert", "ciambella", "crostata", "torta", "biscotti", "nutella", "cioccolato"))
-    );
+    @Transactional
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STANDS_LIST)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_DETAIL)
+    public void deleteOwner(UUID standId, UUID ownerId) {
+        StandEntity stand = loadManagedStand(standId);
+        StandOwnerEntity owner = stand.getOwners().stream()
+                .filter(o -> o.getId().equals(ownerId))
+                .findFirst()
+                .orElseThrow(() -> new OwnerNotFoundException(standId, ownerId));
+        stand.removeOwner(owner);
+    }
 
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_ANALYTICS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     public void recordInteraction(
             UUID standId,
             UUID menuItemId,
             StandInteractionType interactionType,
             String searchQuery
     ) {
-        StandEntity stand = repository.findById(standId)
+        StandEntity stand = repository.findByIdOptional(standId)
                 .orElseThrow(() -> new StandNotFoundException(standId));
 
         if (menuItemId != null) {
@@ -773,38 +753,37 @@ public class StandService {
                     normalizedSearch,
                     Instant.now()
             );
-            interactionEventRepository.save(event);
+            interactionEventRepository.persist(event);
         }
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(value = StandsConfig.CACHE_STAND_ANALYTICS, key = "#limit")
+    @Transactional
+    @CacheResult(cacheName = StandsCacheNames.CACHE_STAND_ANALYTICS)
     public AnalyticsSummaryView getAnalyticsSummary(int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
-        PageRequest page = PageRequest.of(0, safeLimit);
 
         long totalSearches = searchLogRepository != null ? searchLogRepository.count() : 0L;
         long totalInteractions = interactionEventRepository != null ? interactionEventRepository.count() : 0L;
 
         List<SearchQueryStatView> topSearches = searchLogRepository == null
                 ? List.of()
-                : searchLogRepository.findTopSearchedQueries(page).stream()
+                : searchLogRepository.findTopSearchedQueries(safeLimit).stream()
                 .map(agg -> new SearchQueryStatView(
-                        agg.getQuery(),
-                        agg.getSearchCount(),
-                        Math.round(agg.getAvgResultsCount() * 10.0) / 10.0,
-                        agg.getLastSearchedAt()
+                        agg.query(),
+                        agg.searchCount(),
+                        Math.round(agg.avgResultsCountOrZero() * 10.0) / 10.0,
+                        agg.lastSearchedAt()
                 ))
                 .toList();
 
         List<SearchQueryStatView> zeroResultQueries = searchLogRepository == null
                 ? List.of()
-                : searchLogRepository.findTopZeroResultQueries(page).stream()
+                : searchLogRepository.findTopZeroResultQueries(safeLimit).stream()
                 .map(agg -> new SearchQueryStatView(
-                        agg.getQuery(),
-                        agg.getSearchCount(),
+                        agg.query(),
+                        agg.searchCount(),
                         0.0,
-                        agg.getLastSearchedAt()
+                        agg.lastSearchedAt()
                 ))
                 .toList();
 
@@ -824,9 +803,9 @@ public class StandService {
 
         List<MenuItemClickStatView> topClickedMenuItems = interactionEventRepository == null
                 ? List.of()
-                : interactionEventRepository.findTopClickedMenuItems(page).stream()
+                : interactionEventRepository.findTopClickedMenuItems(safeLimit).stream()
                 .map(agg -> {
-                    MenuItemEntity item = itemsById.get(agg.getMenuItemId());
+                    MenuItemEntity item = itemsById.get(agg.menuItemId());
                     if (item == null || item.getStand() == null) return null;
                     StandEntity stand = item.getStand();
                     return new MenuItemClickStatView(
@@ -836,7 +815,7 @@ public class StandService {
                             stand.getId(),
                             stand.getNumber(),
                             stand.getName(),
-                            agg.getClickCount()
+                            agg.clickCount()
                     );
                 })
                 .filter(java.util.Objects::nonNull)
@@ -844,15 +823,15 @@ public class StandService {
 
         List<StandClickStatView> topClickedStands = interactionEventRepository == null
                 ? List.of()
-                : interactionEventRepository.findTopClickedStands(page).stream()
+                : interactionEventRepository.findTopClickedStands(safeLimit).stream()
                 .map(agg -> {
-                    StandEntity stand = standsById.get(agg.getStandId());
+                    StandEntity stand = standsById.get(agg.standId());
                     if (stand == null) return null;
                     return new StandClickStatView(
                             stand.getId(),
                             stand.getNumber(),
                             stand.getName(),
-                            agg.getInteractionCount()
+                            agg.interactionCount()
                     );
                 })
                 .filter(java.util.Objects::nonNull)
@@ -889,7 +868,7 @@ public class StandService {
                 resultsCount,
                 Instant.now()
         );
-        searchLogRepository.save(logEntity);
+        searchLogRepository.persist(logEntity);
     }
 
     private Map<UUID, Long> loadMenuItemClickCounts(List<StandEntity> allStands) {
@@ -897,10 +876,10 @@ public class StandService {
             return Map.of();
         }
         Map<UUID, Long> directClicks = interactionEventRepository.findAllMenuItemClickCounts().stream()
-                .filter(agg -> agg.getMenuItemId() != null)
+                .filter(agg -> agg.menuItemId() != null)
                 .collect(Collectors.toMap(
-                        StandInteractionEventRepository.MenuItemClickAggregation::getMenuItemId,
-                        StandInteractionEventRepository.MenuItemClickAggregation::getClickCount,
+                        StandInteractionEventRepository.MenuItemClickAggregation::menuItemId,
+                        StandInteractionEventRepository.MenuItemClickAggregation::clickCount,
                         Long::sum
                 ));
         if (directClicks.isEmpty() || allStands == null || allStands.isEmpty()) {
@@ -925,9 +904,9 @@ public class StandService {
         }
         List<FestivalReviewRepository.TargetRatingAggregation> rawAggs = reviewRepository.findApprovedMenuItemRatings();
         Map<UUID, FestivalReviewRepository.TargetRatingAggregation> byTarget = rawAggs.stream()
-                .filter(agg -> agg.getTargetId() != null)
+                .filter(agg -> agg.targetId() != null)
                 .collect(Collectors.toMap(
-                        FestivalReviewRepository.TargetRatingAggregation::getTargetId,
+                        FestivalReviewRepository.TargetRatingAggregation::targetId,
                         agg -> agg,
                         (a, b) -> a
                 ));
@@ -935,7 +914,7 @@ public class StandService {
             return Map.of();
         }
         Map<UUID, Double> result = new java.util.HashMap<>();
-        byTarget.forEach((id, agg) -> result.put(id, agg.getAvgRating()));
+        byTarget.forEach((id, agg) -> result.put(id, agg.avgRatingOrZero()));
 
         if (allStands != null && !allStands.isEmpty()) {
             Map<UUID, java.util.Set<UUID>> siblingGroups = buildMenuItemSiblingGroups(allStands);
@@ -944,9 +923,9 @@ public class StandService {
                 long totalCount = 0L;
                 for (UUID siblingId : entry.getValue()) {
                     FestivalReviewRepository.TargetRatingAggregation agg = byTarget.get(siblingId);
-                    if (agg != null && agg.getReviewCount() > 0) {
-                        weightedSum += agg.getAvgRating() * agg.getReviewCount();
-                        totalCount += agg.getReviewCount();
+                    if (agg != null && agg.reviewCount() > 0) {
+                        weightedSum += agg.avgRatingOrZero() * agg.reviewCount();
+                        totalCount += agg.reviewCount();
                     }
                 }
                 if (totalCount > 0) {
@@ -1026,8 +1005,8 @@ public class StandService {
                 ));
     }
 
-    @Transactional(readOnly = true)
-    @Cacheable(value = StandsConfig.CACHE_STAND_REVIEWS)
+    @Transactional
+    @CacheResult(cacheName = StandsCacheNames.CACHE_STAND_REVIEWS)
     public List<FestivalReviewEntity> listReviews(
             ReviewTargetType targetType,
             UUID targetId,
@@ -1049,7 +1028,7 @@ public class StandService {
     }
 
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_REVIEWS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_REVIEWS)
     @Auditable(
             action = "STAND:REVIEW_CREATE",
             description = "'Invio recensione (' + #targetType + ') voto ' + #rating + '/5 su ' + #targetId",
@@ -1068,13 +1047,13 @@ public class StandService {
         String authorUserId = currentUser != null && currentUser.userId() != null
                 ? currentUser.userId()
                 : "anonymous";
-        String authorUsername = (currentUser != null
+        String authorUsername = currentUser != null
                 && currentUser.username() != null
-                && !"anonymous".equalsIgnoreCase(currentUser.username()))
+                && !"anonymous".equalsIgnoreCase(currentUser.username())
                 ? currentUser.username()
-                : (explicitAuthorUsername != null && !explicitAuthorUsername.isBlank()
+                : explicitAuthorUsername != null && !explicitAuthorUsername.isBlank()
                 ? explicitAuthorUsername.trim()
-                : "Visitatore");
+                : "Visitatore";
 
         UUID resolvedStandId = standId;
         String resolvedTargetName = explicitTargetName != null && !explicitTargetName.isBlank()
@@ -1126,11 +1105,14 @@ public class StandService {
                 ReviewStatus.PENDING,
                 Instant.now()
         );
-        return reviewRepository != null ? reviewRepository.save(review) : review;
+        if (reviewRepository != null) {
+            reviewRepository.persist(review);
+        }
+        return review;
     }
 
     @Transactional
-    @CacheEvict(value = StandsConfig.CACHE_STAND_REVIEWS, allEntries = true)
+    @CacheInvalidateAll(cacheName = StandsCacheNames.CACHE_STAND_REVIEWS)
     @Auditable(
             action = "STAND:REVIEW_MODERATE",
             description = "'Moderazione recensione ' + #reviewId + ' -> ' + #newStatus",
@@ -1144,7 +1126,7 @@ public class StandService {
         if (reviewRepository == null) {
             throw new ReviewNotFoundException(reviewId);
         }
-        FestivalReviewEntity review = reviewRepository.findById(reviewId)
+        FestivalReviewEntity review = reviewRepository.findByIdOptional(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException(reviewId));
 
         AuditUser moderator = auditUserResolver != null ? auditUserResolver.resolveUser() : AuditUser.ANONYMOUS;
@@ -1158,10 +1140,11 @@ public class StandService {
         Instant now = Instant.now();
         review.setModeratedAt(now);
         review.setUpdatedAt(now);
-        return reviewRepository.save(review);
+        reviewRepository.persist(review);
+        return review;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<UUID> listFavoriteStandIds() {
         if (favoriteStandRepository == null) {
             return List.of();
@@ -1208,7 +1191,7 @@ public class StandService {
                     standId,
                     Instant.now()
             );
-            favoriteStandRepository.save(entity);
+            favoriteStandRepository.persist(entity);
         }
     }
 

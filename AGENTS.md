@@ -84,8 +84,10 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 * `events-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 4)*: CRUD API-First edizioni della festa
   (`UPCOMING` /
   `PAST`), Hibernate ORM Panache (`PanacheRepositoryBase`), Agroal PostgreSQL 17, Flyway 12, `@RunOnVirtualThread`.
-* `stands-service` *(Spring Boot → target Step 6)*: cantine multi-edizione, menu storici, ricerca intelligente,
-  moderazione recensioni, preferiti, permessi staff e coda ordini per pulsantiera IoT a 3 postazioni (PostgreSQL).
+* `stands-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 6)*: cantine multi-edizione, menu storici, ricerca
+  intelligente, moderazione recensioni, preferiti, permessi staff e coda ordini IoT ESP32 a 3 postazioni con Panache
+  PostgreSQL 17, cache Caffeine, OIDC + `X-Device-Token` constant-time, lock `PESSIMISTIC_WRITE` e
+  `@RunOnVirtualThread`.
 * `saga-orchestrator` *(Spring Boot → target Step 7)*: orchestrazione saghe distribuite con eventi Kafka (PostgreSQL).
 * `notifications-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 5)*: consumer Kafka SmallRye Reactive
   Messaging (`@Incoming("saga-events")` + `@RunOnVirtualThread` + DLQ `sanmartino.saga.events.dlq`) e push FCM.
@@ -101,7 +103,7 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
 
 ```bash
 docker compose up -d                                        # Avvia infra locale (Vault, Postgres, Kafka, Keycloak, LGTM)
-./mvnw -pl events-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8084/:8085/:8086)
+./mvnw -pl stands-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8082/:8084/:8085/:8086)
 ./mvnw clean verify                                         # Build, test e analisi statica dell'intero reactor
 ./mvnw -pl :<module> -am test pmd:check spotbugs:check      # Verifica rapida singolo modulo + quality gate
 docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev .

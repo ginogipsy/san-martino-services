@@ -56,10 +56,17 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       `common-observability-quarkus`), RFC 7807 e suite `@QuarkusTest` + `KafkaCompanion` (0 issue PMD/SpotBugs, -50%
       RAM
       K8s).
-- [ ] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40 LTS):** *(Prossimo Step)*
-    - Query Panache/JPA multi-edizione, concorrenza `StandKeypadService` e sicurezza granulare `@RolesAllowed` +
-      `JsonWebToken`.
-- [ ] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):**
+- [x] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40.1.2 LTS):**
+    - Migrato `stands-service` a **Quarkus 3.40.1.2 LTS** (API-First `jaxrs-spec` su 7 risorse REST con
+      `@RunOnVirtualThread`, 9 repository `PanacheRepositoryBase` + proiezioni JPQL su Java 25 `record`, 5 cache
+      Caffeine Micrometer, `@Auditable` Kafka + RFC 7807); sanate due vulnerabilità architetturali legacy in
+      `StandKeypadService`: **(1) Security** — rimossa decodifica Base64 JWT non verificata a favore di OIDC
+      `SecurityIdentity` + `KeycloakRoleAugmentor` e confronto constant-time `MessageDigest.isEqual` su
+      `X-Device-Token`; **(2) Concorrenza Virtual Threads** — serializzazione per cantina tramite PostgreSQL
+      `LockModeType.PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE` acquisito *prima* del caricamento L1 di
+      `StandEntity`/`MenuItemEntity`) + upsert atomico `INSERT ... ON CONFLICT DO NOTHING` (`20/20` test verdi incluso
+      stress test a 12 Virtual Thread, `0` issue PMD/SpotBugs, `-50%` RAM K8s).
+- [ ] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):** *(Prossimo Step)*
     - MicroProfile `@RegisterRestClient`, **SmallRye Fault Tolerance** (`@Timeout`, `@Retry`, `@CircuitBreaker`,
       `@Fallback`), *Transactional Outbox Pattern* e ottimizzazione `Dockerfile` (`fast-jar` Quarkus) + probe K8s
       `/q/health/live` e `/q/health/ready`.
