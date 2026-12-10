@@ -28,23 +28,24 @@ gateway (Spring Cloud Gateway MVC + Resilience4j + CORS + Public Config)
   ├─→ events-service        (Quarkus 3.40 LTS + PostgreSQL 17 — edizioni della festa UPCOMING / PAST)
   ├─→ stands-service        (Quarkus 3.40 LTS + PostgreSQL 17 + Caffeine — cantine multi-edizione, menu, ricerca fuzzy,
   │                          recensioni/moderazione, preferiti, analytics, coda ordini & pulsantiera IoT ESP32)
-  ├─→ saga-orchestrator     (PostgreSQL + Kafka producer — creazione evento + cantine con compensazione)
+  ├─→ saga-orchestrator     (Quarkus 3.40 LTS + PostgreSQL 17 + SmallRye Fault Tolerance + Transactional Outbox Kafka)
   ├─→ audit-service         (Quarkus 3.40 LTS + PostgreSQL 17 + SmallRye Kafka + DLQ — audit log RBAC ROLE_ADMIN)
   └─→ notifications-service (Quarkus 3.40 LTS + SmallRye Kafka + DLQ + FCM — notifiche push)
 infra: Keycloak • HashiCorp Vault • Kafka • Grafana / Loki / Prometheus / Tempo
 iot:   esp32-stand-keypad   (Firmware ESP32 per pulsantiere fisiche Cassa / Cucina / Consegna)
 ```
 
-I microservizi Quarkus condividono **`common-observability-quarkus`** (interceptor CDI build-time `@Logged` /
-`@Masked` /
-`@Auditable`, `KeycloakRoleAugmentor`, filtri `X-Correlation-Id`, probe `/q/health/*`, metriche `/q/metrics`, OTLP gRPC
-su Vert.x e log JSON ECS),
-affiancato da **`common-observability`** per i moduli Spring Boot residui.
+Tutti e **6 i microservizi di dominio** girano su **Quarkus 3.40.1.2 LTS** condividendo
+**`common-observability-quarkus`**
+(interceptor CDI build-time `@Logged` / `@Masked` / `@Auditable`, `KeycloakRoleAugmentor`, filtri `X-Correlation-Id`,
+probe `/q/health/*`, metriche `/q/metrics`, OTLP gRPC su Vert.x e log JSON ECS), mentre **`gateway`** utilizza Spring
+Cloud Gateway MVC + Resilience4j (`common-observability`).
 
 ## Stato dei Moduli
 
 - ✅ `common-observability-quarkus` & `common-observability` — librerie condivise di logging ECS, correlation ID, tracing
-  OTLP, metriche Prometheus, `KeycloakRoleAugmentor` e `@Auditable` (Quarkus CDI build-time Jandex + Spring AOP legacy)
+  OTLP, metriche Prometheus, `KeycloakRoleAugmentor` e `@Auditable` (Quarkus CDI build-time Jandex + Spring AOP per
+  `gateway`)
 - ✅ `gateway` — routing centralizzato (`/v1/**`), circuit breaker/timeout Resilience4j, fallback e public config da
   Vault
 - ✅ `auth-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 2): BFF / Anti-Corruption Layer **100% stateless**
@@ -58,7 +59,10 @@ affiancato da **`common-observability`** per i moduli Spring Boot residui.
   recensioni, preferiti, gestione staff e coda ordini per pulsantiera ESP32 a 3 postazioni (`CASHIER`, `KITCHEN`,
   `DELIVERY`) con Panache PostgreSQL 17, cache Caffeine, OIDC + `X-Device-Token` constant-time, lock `PESSIMISTIC_WRITE`
   su Virtual Threads ed errori RFC 7807
-- ✅ `saga-orchestrator` — saga distribuita `create-event-with-stands` con compensazione automatica ed eventi Kafka
+- ✅ `saga-orchestrator` — **migrato a Quarkus 3.40.1.2 LTS** (Step 7): saga distribuita `create-event-with-stands` senza
+  connessioni JDBC trattenute su I/O remoto, client HTTP dichiarativi `@RegisterRestClient` + **SmallRye Fault
+  Tolerance** (`@Timeout`, `@Retry`, `@CircuitBreaker`), compensazione idempotente e **Transactional Outbox Pattern**
+  PostgreSQL 17 (`FOR UPDATE SKIP LOCKED` + `@Scheduled`) verso Kafka + RFC 7807
 - ✅ `notifications-service` — **migrato a Quarkus 3.40.1.2 LTS** (Step 5): consumer SmallRye Reactive Messaging
   `sanmartino.saga.events` (`@Incoming` + `@RunOnVirtualThread`, commit `throttled`, DLQ `sanmartino.saga.events.dlq`) e
   invio push FCM
@@ -66,7 +70,8 @@ affiancato da **`common-observability`** per i moduli Spring Boot residui.
   `sanmartino.audit.events` (idempotente + DLQ `sanmartino.audit.events.dlq`), persistenza Panache PostgreSQL 17 JSONB e
   API-First `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN` + RFC 7807
 - ✅ `iot/esp32-stand-keypad` — firmware Arduino/ESP32 (5 display TM1637 + 10 slot LED/pulsanti)
-- ✅ `k8s/` — manifest Kubernetes/Kustomize (`overlays/local` su Kind e `overlays/cloud` di produzione)
+- ✅ `k8s/` — manifest Kubernetes/Kustomize (`overlays/local` su Kind e `overlays/cloud` di produzione con `-50%` RAM sui
+  6 microservizi Quarkus)
 - ✅ CI/CD GitHub Actions — build/test, Smart Versioning, analisi statica SpotBugs & PMD, docs OpenAPI e deploy GHCR
 
 ## Sviluppo Locale
@@ -83,8 +88,8 @@ Ideale per lo sviluppo quotidiano, aggiunta di feature e debug con breakpoint da
 docker compose up -d
 
 # 2. Avvia il microservizio desiderato da IntelliJ o da CLI:
-#    - Servizi Quarkus (live-coding): ./mvnw -pl stands-service quarkus:dev (o events-service, auth-service, ecc.)
-#    - Servizi Spring Boot residui: GatewayApplication o SagaApplication
+#    - I 6 microservizi Quarkus (live-coding): ./mvnw -pl stands-service quarkus:dev (events, stands, saga, notifications, auth, audit)
+#    - L'API Gateway (Spring Cloud Gateway MVC): GatewayApplication
 #    - Il servizio recupera i segreti da Vault su http://localhost:8200 e si collega al proprio PostgreSQL locale
 ```
 

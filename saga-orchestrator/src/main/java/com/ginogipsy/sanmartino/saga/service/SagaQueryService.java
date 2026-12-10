@@ -1,14 +1,17 @@
 package com.ginogipsy.sanmartino.saga.service;
 
+import com.ginogipsy.sanmartino.observability.Logged;
 import com.ginogipsy.sanmartino.saga.domain.SagaInstanceEntity;
 import com.ginogipsy.sanmartino.saga.domain.SagaRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.transaction.Transactional;
+import org.hibernate.Hibernate;
 
 import java.util.List;
 import java.util.UUID;
 
-@Service
+@Logged
+@ApplicationScoped
 public class SagaQueryService {
 
     private final SagaRepository repository;
@@ -17,21 +20,21 @@ public class SagaQueryService {
         this.repository = repository;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public SagaInstanceEntity findById(UUID id) {
-        SagaInstanceEntity saga = repository.findById(id).orElseThrow(() -> new SagaNotFoundException(id));
-        // Materializza collections per la serializzazione fuori dalla sessione
-        saga.getSteps().size();
-        saga.getParticipations().size();
+        SagaInstanceEntity saga = repository.findByIdOptional(id)
+                .orElseThrow(() -> new SagaNotFoundException(id));
+        Hibernate.initialize(saga.getSteps());
+        Hibernate.initialize(saga.getParticipations());
         return saga;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<SagaInstanceEntity> findAll() {
-        List<SagaInstanceEntity> sagas = repository.findAllByOrderByStartedAtDesc();
-        sagas.forEach(s -> {
-            s.getSteps().size();
-            s.getParticipations().size();
+        List<SagaInstanceEntity> sagas = repository.findAllOrderedByStartedAtDesc();
+        sagas.forEach(saga -> {
+            Hibernate.initialize(saga.getSteps());
+            Hibernate.initialize(saga.getParticipations());
         });
         return sagas;
     }

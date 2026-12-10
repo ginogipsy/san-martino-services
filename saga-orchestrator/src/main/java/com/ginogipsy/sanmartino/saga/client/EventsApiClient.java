@@ -1,60 +1,59 @@
 package com.ginogipsy.sanmartino.saga.client;
 
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
+import com.ginogipsy.sanmartino.observability.Logged;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.rest.client.inject.RestClient;
 
 import java.time.LocalDate;
-import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thin client per events-service. Solo i due metodi che ci servono per la saga
- * "CreateEventWithStands": create e delete (per la compensation).
+ * Adapter di dominio verso {@code events-service} sopra {@link EventsRestClient}.
  */
-@Component
+@Logged
+@ApplicationScoped
 public class EventsApiClient {
 
-    private final RestClient restClient;
+    private final EventsRestClient restClient;
 
-    public EventsApiClient(@Qualifier("eventsRestClient") RestClient restClient) {
+    public EventsApiClient(@RestClient EventsRestClient restClient) {
         this.restClient = restClient;
     }
 
-    public record CreatedEvent(UUID id, String name) {}
-
     public CreatedEvent createEvent(EventCreateRequest request) {
-        Map<String, Object> body = Map.of(
-                "name", request.name(),
-                "place", request.place(),
-                "startDate", request.startDate().toString(),
-                "endDate", request.endDate().toString(),
-                "description", Map.of(
-                        "it", request.descriptionIt(),
-                        "en", request.descriptionEn()
+        EventsRestClient.CreateEventPayload payload = new EventsRestClient.CreateEventPayload(
+                request.name(),
+                request.place(),
+                request.startDate(),
+                request.endDate(),
+                new EventsRestClient.LocalizedDescriptionPayload(
+                        request.descriptionIt(),
+                        request.descriptionEn()
                 )
         );
-        @SuppressWarnings("unchecked")
-        Map<String, Object> response = restClient.post()
-                .uri("/v1/events")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(Map.class);
-        if (response == null) {
+        EventsRestClient.CreatedEventDto created = restClient.createEvent(payload);
+        if (created == null || created.id() == null) {
             throw new IllegalStateException("Empty response from events-service");
         }
-        UUID id = UUID.fromString((String) response.get("id"));
-        String name = (String) response.get("name");
-        return new CreatedEvent(id, name);
+        return new CreatedEvent(created.id(), created.name());
     }
 
+    /**
+     * Compensa l'evento creato nello step 1.
+     * Se {@code events-service} risponde {@code 404 Not Found} (es. retry dopo una prima DELETE
+     * gia' eseguita prima di un timeout di rete), l'assenza della risorsa equivale a compensazione riuscita.
+     */
     public void deleteEvent(UUID eventId) {
-        restClient.delete()
-                .uri("/v1/events/{id}", eventId)
-                .retrieve()
-                .toBodilessEntity();
+        try (Response ignored = restClient.deleteEvent(eventId)) {
+            // 2xx: eliminato con successo
+        } catch (NotFoundException ignored) {
+            // Idempotenza della compensazione: l'evento risulta gia' rimosso
+        }
+    }
+
+    public record CreatedEvent(UUID id, String name) {
     }
 
     public record EventCreateRequest(
@@ -64,5 +63,6 @@ public class EventsApiClient {
             LocalDate endDate,
             String descriptionIt,
             String descriptionEn
-    ) {}
+    ) {
+    }
 }

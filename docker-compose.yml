@@ -202,12 +202,12 @@ services:
             sanmartino.fcm.credentials-path=${FCM_CREDENTIALS_PATH:-/var/run/secrets/fcm/service-account.json}
 
         vault kv put secret/saga-orchestrator \
-            spring.datasource.url=jdbc:postgresql://localhost:5435/saga \
-            spring.datasource.username=saga \
-            spring.datasource.password=${SAGA_DB_PASSWORD:-saga} \
+            quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5435/saga \
+            quarkus.datasource.username=saga \
+            quarkus.datasource.password=${SAGA_DB_PASSWORD:-saga} \
             clients.events-base-url=http://localhost:8081 \
             clients.stands-base-url=http://localhost:8082 \
-            spring.kafka.bootstrap-servers=localhost:9092
+            kafka.bootstrap.servers=localhost:9092
 
         vault kv put secret/stands-service \
             quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5434/stands \
@@ -316,23 +316,30 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # In container i log escono su stdout: in JSON (ECS) Promtail li raccoglie dal
-      # socket Docker con i campi gia' strutturati, come i file scritti sull'host.
       LOG_CONSOLE_FORMAT: ecs
+      LOGGING_FILE_NAME: ""
+      SPRING_CLOUD_VAULT_HOST: vault
+      SPRING_CLOUD_VAULT_PORT: "8200"
+      SPRING_CLOUD_VAULT_SCHEME: http
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      EVENTS_URI: http://events-service:8081
+      STANDS_URI: http://stands-service:8082
+      SAGA_URI: http://saga-orchestrator:8083
+      AUTH_URI: http://auth-service:8085
+      AUDIT_URI: http://audit-service:8086
     depends_on:
       vault-init:
         condition: service_completed_successfully
-      events-service: # Gateway instrada a events-service
-        condition: service_healthy
-      stands-service: # Gateway instrada a stands-service
-        condition: service_healthy
-      auth-service: # Gateway instrada a auth-service
-        condition: service_healthy
-      saga-orchestrator: # Gateway instrada a saga-orchestrator
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      events-service:
+        condition: service_started
+      stands-service:
+        condition: service_started
+      auth-service:
+        condition: service_started
+      saga-orchestrator:
+        condition: service_started
+      audit-service:
+        condition: service_started
   notifications-service:
     profiles: ["apps"]
     build:
@@ -366,10 +373,17 @@ services:
     ports:
       - "8083:8083"
     environment:
-      # In container i log escono su stdout: in JSON (ECS) Promtail li raccoglie dal
-      # socket Docker con i campi gia' strutturati, come i file scritti sull'host.
-      LOG_CONSOLE_FORMAT: ecs
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      # Quarkus 3.40 LTS: JSON ECS su stdout per Promtail, Vault HTTP, Tempo OTLP gRPC (:4317)
+      # e override degli endpoint interni alla rete Compose (Postgres, Kafka, Events, Stands).
+      QUARKUS_LOG_CONSOLE_JSON: "true"
+      QUARKUS_LOG_FILE_ENABLED: "false"
+      QUARKUS_VAULT_URL: http://vault:8200
+      QUARKUS_VAULT_AUTHENTICATION_CLIENT_TOKEN: my-root-token
+      QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4317
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres-saga:5432/saga
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CLIENTS_EVENTS_BASE_URL: http://events-service:8081
+      CLIENTS_STANDS_BASE_URL: http://stands-service:8082
     depends_on:
       vault-init:
         condition: service_completed_successfully
@@ -377,12 +391,10 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-      events-service: # Saga orchestra anche events-service
-        condition: service_healthy
-      stands-service: # Saga orchestra anche stands-service
-        condition: service_healthy
-      auth-service: # Saga orchestra anche auth-service
-        condition: service_healthy
+      events-service:
+        condition: service_started
+      stands-service:
+        condition: service_started
   stands-service:
     profiles: ["apps"]
     build:

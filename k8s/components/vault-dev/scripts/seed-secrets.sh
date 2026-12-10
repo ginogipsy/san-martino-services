@@ -39,10 +39,10 @@ vault kv put secret/stands-service \
     kafka.bootstrap.servers=kafka:9092
 
 vault kv put secret/saga-orchestrator \
-    spring.datasource.url=jdbc:postgresql://postgres-saga:5432/saga \
-    spring.datasource.username=saga \
-    spring.datasource.password="$SAGA_DB_PASSWORD" \
-    spring.kafka.bootstrap-servers=kafka:9092
+    quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-saga:5432/saga \
+    quarkus.datasource.username=saga \
+    quarkus.datasource.password="$SAGA_DB_PASSWORD" \
+    kafka.bootstrap.servers=kafka:9092
 
 vault kv put secret/notifications-service \
     kafka.bootstrap.servers=kafka:9092 \

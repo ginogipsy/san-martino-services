@@ -1,5 +1,5 @@
-# saga-orchestrator — transazioni distribuite fra events e stands, eventi su Kafka.
-# Sicurezza, probe, risorse e configurazione comuni: ../spring-boot-defaults.yaml
+# saga-orchestrator — transazioni distribuite fra events e stands (Quarkus 3.40 LTS + Transactional Outbox Kafka).
+# Sicurezza, probe (/q/health/*), metriche (/q/metrics), risorse (-50% RAM) e config comuni: ../quarkus-defaults.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -12,6 +12,7 @@ metadata:
   labels:
     app.kubernetes.io/name: saga-orchestrator
     app.kubernetes.io/component: backend
+    app.kubernetes.io/runtime: quarkus
 spec:
   replicas: 1
   selector:
@@ -22,6 +23,7 @@ spec:
       labels:
         app.kubernetes.io/name: saga-orchestrator
         app.kubernetes.io/component: backend
+        app.kubernetes.io/runtime: quarkus
       annotations:
         prometheus.io/port: "8083"
     spec:

@@ -88,22 +88,26 @@ Ogni intervento (umano o AI) deve rispettare rigorosamente queste direttive:
   intelligente, moderazione recensioni, preferiti, permessi staff e coda ordini IoT ESP32 a 3 postazioni con Panache
   PostgreSQL 17, cache Caffeine, OIDC + `X-Device-Token` constant-time, lock `PESSIMISTIC_WRITE` e
   `@RunOnVirtualThread`.
-* `saga-orchestrator` *(Spring Boot → target Step 7)*: orchestrazione saghe distribuite con eventi Kafka (PostgreSQL).
+* `saga-orchestrator` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 7)*: orchestrazione saghe distribuite senza
+  connessioni DB trattenute su I/O remoto, `@RegisterRestClient` + **SmallRye Fault Tolerance** (`@Timeout`, `@Retry`,
+  `@CircuitBreaker`), **Transactional Outbox Pattern** PostgreSQL 17 (`FOR UPDATE SKIP LOCKED` + `@Scheduled`) verso
+  Kafka
+  ed errori RFC 7807.
 * `notifications-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 5)*: consumer Kafka SmallRye Reactive
   Messaging (`@Incoming("saga-events")` + `@RunOnVirtualThread` + DLQ `sanmartino.saga.events.dlq`) e push FCM.
 * `audit-service` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 5)*: consumer Kafka SmallRye Reactive Messaging
   (`@Incoming("audit-events")` + DLQ `sanmartino.audit.events.dlq`), persistenza idempotente Panache PostgreSQL 17 JSONB
   e API-First `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN`.
 * `common-observability-quarkus` *(**Quarkus 3.40.1.2 LTS** — migrato nello Step 3)* & `common-observability` *(Spring
-  AOP legacy)*: `@Logged`, `@Masked`, `@Auditable` (`META-INF/jandex.idx`), `KeycloakRoleAugmentor` centralizzato,
-  filtri
-  HTTP/REST Client/Kafka `X-Correlation-Id`, OTLP tracing, metriche Prometheus (`/q/metrics`) e audit Kafka.
+  AOP solo per `gateway`)*: `@Logged`, `@Masked`, `@Auditable` (`META-INF/jandex.idx`), `KeycloakRoleAugmentor`
+  centralizzato, filtri HTTP/REST Client/Kafka `X-Correlation-Id`, OTLP tracing, metriche Prometheus (`/q/metrics`) e
+  audit Kafka.
 * `iot/esp32-stand-keypad`: firmware Arduino/ESP32 per pulsantiere fisiche Cassa, Cucina e Consegna (5 display TM1637 +
   10 slot LED/pulsanti).
 
 ```bash
 docker compose up -d                                        # Avvia infra locale (Vault, Postgres, Kafka, Keycloak, LGTM)
-./mvnw -pl stands-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081/:8082/:8084/:8085/:8086)
+./mvnw -pl stands-service quarkus:dev                       # Avvia un servizio Quarkus in live-coding dev mode (:8081..:8086)
 ./mvnw clean verify                                         # Build, test e analisi statica dell'intero reactor
 ./mvnw -pl :<module> -am test pmd:check spotbugs:check      # Verifica rapida singolo modulo + quality gate
 docker build --build-arg SERVICE=<service> -t ghcr.io/ginogipsy/sanmartino/<service>:dev .

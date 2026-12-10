@@ -1,202 +1,164 @@
 package com.ginogipsy.sanmartino.saga.service;
 
+import com.ginogipsy.sanmartino.observability.Logged;
+import com.ginogipsy.sanmartino.observability.audit.Auditable;
 import com.ginogipsy.sanmartino.saga.client.EventsApiClient;
 import com.ginogipsy.sanmartino.saga.client.StandsApiClient;
-import com.ginogipsy.sanmartino.saga.domain.ParticipationEntity;
 import com.ginogipsy.sanmartino.saga.domain.SagaInstanceEntity;
-import com.ginogipsy.sanmartino.saga.domain.SagaRepository;
-import com.ginogipsy.sanmartino.saga.domain.SagaStatus;
-import com.ginogipsy.sanmartino.saga.domain.SagaStepEntity;
-import com.ginogipsy.sanmartino.saga.domain.SagaStepStatus;
-import com.ginogipsy.sanmartino.saga.event.SagaEvent;
 import com.ginogipsy.sanmartino.saga.event.SagaEventPublisher;
+import jakarta.enterprise.context.ApplicationScoped;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Saga orchestrator per la story "CreateEventWithStands".
+ * Saga orchestrator Cloud-Native per la story {@code CreateEventWithStands}.
  *
- * Steps:
- * 1. createEvent  -- POST events-service /v1/events
- * 2. validateStands -- per ogni standId, GET stands-service /v1/stands/{id}
- * 3. registerParticipations -- INSERT locale in tabella participations
- *
- * Compensation se step 2 o 3 falliscono: DELETE dell'event creato (step 1).
+ * <p>Architettura senza connessioni DB trattenute durante l'I/O di rete:
+ * <ol>
+ *   <li>Checkpoint DB breve {@code STARTED}.</li>
+ *   <li>HTTP {@code POST /v1/events} (protetto da {@code @Timeout} + {@code @CircuitBreaker}) fuori transazione DB
+ *       e checkpoint DB immediato di {@code created_event_id}.</li>
+ *   <li>HTTP {@code GET /v1/stands/{id}} (protetto da {@code @Timeout} + {@code @Retry} + {@code @CircuitBreaker})
+ *       fuori transazione DB.</li>
+ *   <li>Checkpoint DB finale {@code COMPLETED} + scrittura atomica in {@code saga_outbox_events}
+ *       (oppure compensazione HTTP {@code DELETE /v1/events/{id}} con {@code @Retry} + outbox {@code COMPENSATED}).</li>
+ * </ol>
  */
-@Service
+@Logged
+@ApplicationScoped
 public class CreateEventWithStandsOrchestrator {
 
     private static final String SAGA_TYPE = "CreateEventWithStands";
-    private static final Logger log = LoggerFactory.getLogger(CreateEventWithStandsOrchestrator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CreateEventWithStandsOrchestrator.class);
 
-    private final SagaRepository sagaRepository;
+    private final SagaPersistenceService persistenceService;
     private final EventsApiClient eventsClient;
     private final StandsApiClient standsClient;
-    private final SagaEventPublisher publisher;
-    private final Clock clock;
+    private final SagaEventPublisher outboxPublisher;
 
     public CreateEventWithStandsOrchestrator(
-            SagaRepository sagaRepository,
+            SagaPersistenceService persistenceService,
             EventsApiClient eventsClient,
             StandsApiClient standsClient,
-            SagaEventPublisher publisher,
-            Clock clock
+            SagaEventPublisher outboxPublisher
     ) {
-        this.sagaRepository = sagaRepository;
+        this.persistenceService = persistenceService;
         this.eventsClient = eventsClient;
         this.standsClient = standsClient;
-        this.publisher = publisher;
-        this.clock = clock;
+        this.outboxPublisher = outboxPublisher;
     }
 
-    public record Request(
-            String name,
-            String place,
-            LocalDate startDate,
-            LocalDate endDate,
-            String descriptionIt,
-            String descriptionEn,
-            List<UUID> standIds
-    ) {}
+    private static String safeMessage(Throwable ex) {
+        return ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : ex.getClass().getSimpleName();
+    }
 
-    @Transactional
+    @Auditable(
+            action = "SAGA:CREATE_EVENT_WITH_STANDS",
+            description = "'Saga CreateEventWithStands per evento ' + #req.name",
+            resourceId = "#result?.id?.toString()"
+    )
     public SagaInstanceEntity execute(Request req) {
-        SagaInstanceEntity saga = new SagaInstanceEntity(
-                UUID.randomUUID(), SAGA_TYPE, SagaStatus.STARTED, Instant.now(clock)
-        );
-        // Re-assign so we get back the managed instance (Spring Data uses merge()
-        // when @Id is assigned manually, so the original object stays detached).
-        saga = sagaRepository.save(saga);
+        validateRequest(req);
 
-        SagaStepEntity step1 = newStep(saga, "createEvent", 1);
+        UUID sagaId = persistenceService.startSaga(SAGA_TYPE);
+
+        // Step 1: creazione evento su events-service (nessuna connessione JDBC trattenuta durante l'HTTP call)
         UUID eventId;
         try {
             EventsApiClient.CreatedEvent created = eventsClient.createEvent(toEventRequest(req));
             eventId = created.id();
-            saga.setCreatedEventId(eventId);
-            completeStep(step1, "Created event " + eventId);
-            log.info("[saga {}] step1 createEvent OK -> {}", saga.getId(), eventId);
-        } catch (Exception ex) {
-            failStep(step1, ex.getMessage());
-            saga.setStatus(SagaStatus.FAILED);
-            saga.setMessage("createEvent failed: " + ex.getMessage());
-            saga.setFinishedAt(Instant.now(clock));
-            log.error("[saga {}] step1 createEvent FAILED: {}", saga.getId(), ex.getMessage());
-            publishAfterCommit(SagaEvent.compensated(
-                    saga.getId(), SAGA_TYPE, null,
-                    "createEvent failed: " + ex.getMessage(), Instant.now(clock)
-            ));
-            return saga;
+            persistenceService.markCreateEventCompletedAndStartValidation(sagaId, eventId);
+            LOG.info("[saga {}] step1 createEvent OK -> {}", sagaId, eventId);
+        } catch (RuntimeException ex) {
+            LOG.error("[saga {}] step1 createEvent FAILED: {}", sagaId, ex.getMessage());
+            SagaInstanceEntity failed = persistenceService.markCreateEventFailed(
+                    sagaId,
+                    SAGA_TYPE,
+                    safeMessage(ex)
+            );
+            outboxPublisher.dispatchPendingBestEffort();
+            return failed;
         }
 
-        SagaStepEntity step2 = newStep(saga, "validateStands", 2);
+        // Step 2: verifica esistenza cantine su stands-service (nessuna connessione JDBC trattenuta)
         try {
             for (UUID standId : req.standIds()) {
                 if (!standsClient.standExists(standId)) {
                     throw new IllegalStateException("Stand not found: " + standId);
                 }
             }
-            completeStep(step2, "Validated " + req.standIds().size() + " stands");
-            log.info("[saga {}] step2 validateStands OK ({} stands)", saga.getId(), req.standIds().size());
-        } catch (Exception ex) {
-            failStep(step2, ex.getMessage());
-            compensate(saga, eventId, ex.getMessage());
-            publishAfterCommit(SagaEvent.compensated(
-                    saga.getId(), SAGA_TYPE, eventId, ex.getMessage(), Instant.now(clock)
-            ));
-            return saga;
+            LOG.info("[saga {}] step2 validateStands OK ({} stands)", sagaId, req.standIds().size());
+        } catch (RuntimeException ex) {
+            String rootCause = safeMessage(ex);
+            persistenceService.markValidateStandsFailedAndStartCompensation(sagaId, rootCause);
+            SagaInstanceEntity compensated = compensateRemoteEvent(sagaId, eventId, rootCause);
+            outboxPublisher.dispatchPendingBestEffort();
+            return compensated;
         }
 
-        SagaStepEntity step3 = newStep(saga, "registerParticipations", 3);
+        // Step 3: registrazione locale partecipazioni + evento Outbox COMPLETED nella stessa transazione SQL
         try {
-            for (UUID standId : req.standIds()) {
-                saga.addParticipation(new ParticipationEntity(UUID.randomUUID(), eventId, standId));
-            }
-            completeStep(step3, "Registered " + req.standIds().size() + " participations");
-            log.info("[saga {}] step3 registerParticipations OK", saga.getId());
-        } catch (Exception ex) {
-            failStep(step3, ex.getMessage());
-            compensate(saga, eventId, ex.getMessage());
-            publishAfterCommit(SagaEvent.compensated(
-                    saga.getId(), SAGA_TYPE, eventId, ex.getMessage(), Instant.now(clock)
-            ));
-            return saga;
-        }
-
-        saga.setStatus(SagaStatus.COMPLETED);
-        saga.setFinishedAt(Instant.now(clock));
-        log.info("[saga {}] COMPLETED", saga.getId());
-        publishAfterCommit(SagaEvent.completed(
-                saga.getId(), SAGA_TYPE, eventId, req.standIds(), Instant.now(clock)
-        ));
-        return saga;
-    }
-
-    private void publishAfterCommit(SagaEvent event) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    publisher.publish(event);
-                }
-            });
-        } else {
-            // Fallback per chiamate fuori da una transazione (es. test)
-            publisher.publish(event);
+            SagaInstanceEntity completed = persistenceService.completeStep2AndRegisterParticipations(
+                    sagaId,
+                    SAGA_TYPE,
+                    eventId,
+                    req.standIds()
+            );
+            LOG.info("[saga {}] step3 registerParticipations & COMPLETED", sagaId);
+            outboxPublisher.dispatchPendingBestEffort();
+            return completed;
+        } catch (RuntimeException ex) {
+            String rootCause = safeMessage(ex);
+            persistenceService.markRegisterParticipationsFailedAndStartCompensation(
+                    sagaId,
+                    req.standIds().size(),
+                    rootCause
+            );
+            SagaInstanceEntity compensated = compensateRemoteEvent(sagaId, eventId, rootCause);
+            outboxPublisher.dispatchPendingBestEffort();
+            return compensated;
         }
     }
 
-    private void compensate(SagaInstanceEntity saga, UUID eventIdToDelete, String rootCause) {
-        log.warn("[saga {}] compensating: deleting event {}", saga.getId(), eventIdToDelete);
-        saga.setStatus(SagaStatus.COMPENSATING);
+    private SagaInstanceEntity compensateRemoteEvent(UUID sagaId, UUID eventIdToDelete, String rootCause) {
+        LOG.warn("[saga {}] compensating: deleting event {}", sagaId, eventIdToDelete);
         try {
             eventsClient.deleteEvent(eventIdToDelete);
-            // Marca lo step createEvent come compensated
-            saga.getSteps().stream()
-                    .filter(s -> "createEvent".equals(s.getName()))
-                    .findFirst()
-                    .ifPresent(s -> s.setStatus(SagaStepStatus.COMPENSATED));
-            saga.setStatus(SagaStatus.COMPENSATED);
-            saga.setMessage("Compensated. Root cause: " + rootCause);
-        } catch (Exception ex) {
-            saga.setStatus(SagaStatus.FAILED);
-            saga.setMessage("Compensation FAILED: " + ex.getMessage()
-                    + " (root cause: " + rootCause + ")");
-            log.error("[saga {}] compensation FAILED: {}", saga.getId(), ex.getMessage());
+            return persistenceService.finalizeCompensationSuccess(sagaId, SAGA_TYPE, eventIdToDelete, rootCause);
+        } catch (RuntimeException ex) {
+            LOG.error("[saga {}] compensation FAILED: {}", sagaId, ex.getMessage());
+            return persistenceService.finalizeCompensationFailure(
+                    sagaId,
+                    SAGA_TYPE,
+                    eventIdToDelete,
+                    rootCause,
+                    safeMessage(ex)
+            );
         }
-        // Le participations gia' aggiunte vengono rollbackate dal Tx commit del Service
-        // perche' siamo ancora dentro la stessa transazione locale.
-        saga.getParticipations().clear();
-        saga.setFinishedAt(Instant.now(clock));
     }
 
-    private SagaStepEntity newStep(SagaInstanceEntity saga, String name, int order) {
-        SagaStepEntity step = new SagaStepEntity(UUID.randomUUID(), name, order, SagaStepStatus.PENDING);
-        step.setStartedAt(Instant.now(clock));
-        saga.addStep(step);
-        return step;
-    }
-
-    private void completeStep(SagaStepEntity step, String message) {
-        step.setStatus(SagaStepStatus.COMPLETED);
-        step.setMessage(message);
-        step.setFinishedAt(Instant.now(clock));
-    }
-
-    private void failStep(SagaStepEntity step, String message) {
-        step.setStatus(SagaStepStatus.FAILED);
-        step.setMessage(message);
-        step.setFinishedAt(Instant.now(clock));
+    private void validateRequest(Request req) {
+        if (req == null) {
+            throw new IllegalArgumentException("Saga request body is required");
+        }
+        if (req.name() == null || req.name().isBlank()) {
+            throw new IllegalArgumentException("Event name is required");
+        }
+        if (req.place() == null || req.place().isBlank()) {
+            throw new IllegalArgumentException("Event place is required");
+        }
+        if (req.startDate() == null || req.endDate() == null) {
+            throw new IllegalArgumentException("Event startDate and endDate are required");
+        }
+        if (req.endDate().isBefore(req.startDate())) {
+            throw new IllegalArgumentException("endDate must be greater than or equal to startDate");
+        }
     }
 
     private EventsApiClient.EventCreateRequest toEventRequest(Request req) {
@@ -208,5 +170,19 @@ public class CreateEventWithStandsOrchestrator {
                 req.descriptionIt(),
                 req.descriptionEn()
         );
+    }
+
+    public record Request(
+            String name,
+            String place,
+            LocalDate startDate,
+            LocalDate endDate,
+            String descriptionIt,
+            String descriptionEn,
+            List<UUID> standIds
+    ) {
+        public Request {
+            standIds = standIds == null ? List.of() : List.copyOf(standIds);
+        }
     }
 }

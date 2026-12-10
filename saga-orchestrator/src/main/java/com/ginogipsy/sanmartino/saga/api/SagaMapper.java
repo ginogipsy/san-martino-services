@@ -1,35 +1,35 @@
 package com.ginogipsy.sanmartino.saga.api;
 
-import com.ginogipsy.sanmartino.saga.api.generated.model.Participation;
-import com.ginogipsy.sanmartino.saga.api.generated.model.SagaInstance;
-import com.ginogipsy.sanmartino.saga.api.generated.model.SagaStatus;
-import com.ginogipsy.sanmartino.saga.api.generated.model.SagaStep;
-import com.ginogipsy.sanmartino.saga.api.generated.model.SagaStepStatus;
+import com.ginogipsy.sanmartino.saga.api.generated.model.*;
 import com.ginogipsy.sanmartino.saga.domain.ParticipationEntity;
 import com.ginogipsy.sanmartino.saga.domain.SagaInstanceEntity;
 import com.ginogipsy.sanmartino.saga.domain.SagaStepEntity;
-import org.springframework.stereotype.Component;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
-@Component
+@ApplicationScoped
 public class SagaMapper {
 
     public SagaInstance toApi(SagaInstanceEntity entity) {
-        List<SagaStep> steps = entity.getSteps().stream().map(this::toStep).toList();
-        List<Participation> participations = entity.getParticipations().stream().map(this::toParticipation).toList();
+        List<SagaStep> steps = entity.getSteps().stream()
+                .map(this::toStep)
+                .toList();
+        List<Participation> participations = entity.getParticipations().stream()
+                .map(this::toParticipation)
+                .toList();
 
-        SagaInstance dto = new SagaInstance(
-                entity.getId(),
-                entity.getType(),
-                SagaStatus.valueOf(entity.getStatus().name()),
-                steps,
-                participations
-        );
-        dto.setCreatedEventId(entity.getCreatedEventId());
-        dto.setMessage(entity.getMessage());
+        SagaInstance dto = new SagaInstance()
+                .id(entity.getId())
+                .type(entity.getType())
+                .status(SagaStatus.fromValue(entity.getStatus().name()))
+                .createdEventId(entity.getCreatedEventId())
+                .steps(steps)
+                .participations(participations)
+                .message(entity.getMessage());
+
         if (entity.getStartedAt() != null) {
             dto.setStartedAt(OffsetDateTime.ofInstant(entity.getStartedAt(), ZoneOffset.UTC));
         }
@@ -40,22 +40,24 @@ public class SagaMapper {
     }
 
     private SagaStep toStep(SagaStepEntity step) {
-        SagaStep dto = new SagaStep(
-                step.getName(),
-                step.getStepOrder(),
-                SagaStepStatus.valueOf(step.getStatus().name())
-        );
+        SagaStep dto = new SagaStep()
+                .name(step.getName())
+                .stepOrder(step.getStepOrder())
+                .status(SagaStepStatus.fromValue(step.getStatus().name()))
+                .message(step.getMessage());
+
         if (step.getStartedAt() != null) {
             dto.setStartedAt(OffsetDateTime.ofInstant(step.getStartedAt(), ZoneOffset.UTC));
         }
         if (step.getFinishedAt() != null) {
             dto.setFinishedAt(OffsetDateTime.ofInstant(step.getFinishedAt(), ZoneOffset.UTC));
         }
-        dto.setMessage(step.getMessage());
         return dto;
     }
 
     private Participation toParticipation(ParticipationEntity entity) {
-        return new Participation(entity.getEventId(), entity.getStandId());
+        return new Participation()
+                .eventId(entity.getEventId())
+                .standId(entity.getStandId());
     }
 }

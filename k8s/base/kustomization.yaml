@@ -67,7 +67,9 @@ configMapGenerator:
       - SAGA_URI=http://saga-orchestrator:8083
       - AUTH_URI=http://auth-service:8085
       - AUDIT_URI=http://audit-service:8086
-      # saga-orchestrator: clients.events-base-url / clients.stands-base-url
+      # saga-orchestrator (Quarkus @RegisterRestClient): events-api / stands-api
+      - CLIENTS_EVENTS_BASE_URL=http://events-service:8081
+      - CLIENTS_STANDS_BASE_URL=http://stands-service:8082
       - CLIENTS_EVENTSBASEURL=http://events-service:8081
       - CLIENTS_STANDSBASEURL=http://stands-service:8082
 

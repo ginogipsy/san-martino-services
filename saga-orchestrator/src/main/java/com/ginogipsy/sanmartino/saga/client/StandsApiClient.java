@@ -1,40 +1,35 @@
 package com.ginogipsy.sanmartino.saga.client;
 
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.HttpStatusCode;
-import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
+import com.ginogipsy.sanmartino.observability.Logged;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.rest.client.inject.RestClient;
 
 import java.util.UUID;
 
-@Component
+/**
+ * Adapter di dominio verso {@code stands-service} sopra {@link StandsRestClient}.
+ */
+@Logged
+@ApplicationScoped
 public class StandsApiClient {
 
-    private final RestClient restClient;
+    private final StandsRestClient restClient;
 
-    public StandsApiClient(@Qualifier("standsRestClient") RestClient restClient) {
+    public StandsApiClient(@RestClient StandsRestClient restClient) {
         this.restClient = restClient;
     }
 
     /**
-     * Verifica che la cantina esista. Ritorna true se 2xx, false se 404.
-     * Propaga le altre eccezioni HTTP perche' indicano problemi di infrastruttura
-     * (5xx, timeout, network) che meritano una compensation chiara.
+     * Verifica che la cantina esista: ritorna {@code true} se 2xx, {@code false} se 404.
+     * Propaga le altre eccezioni (5xx dopo retry, timeout, circuit breaker aperto) per innescare la compensazione.
      */
     public boolean standExists(UUID standId) {
-        try {
-            restClient.get()
-                    .uri("/v1/stands/{id}", standId)
-                    .retrieve()
-                    .toBodilessEntity();
+        try (Response ignored = restClient.getStand(standId)) {
             return true;
-        } catch (RestClientResponseException ex) {
-            HttpStatusCode status = ex.getStatusCode();
-            if (status.value() == 404) {
-                return false;
-            }
-            throw ex;
+        } catch (NotFoundException ex) {
+            return false;
         }
     }
 }

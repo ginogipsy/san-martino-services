@@ -110,14 +110,14 @@ vault kv put secret/audit-service \
     quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
     kafka.bootstrap.servers=localhost:9092
 
-# --- saga-orchestrator ---
+# --- saga-orchestrator (Quarkus 3.40 LTS) ---
 vault kv put secret/saga-orchestrator \
-    spring.datasource.url=jdbc:postgresql://localhost:5435/saga \
-    spring.datasource.username=saga \
-    spring.datasource.password=saga \
+    quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5435/saga \
+    quarkus.datasource.username=saga \
+    quarkus.datasource.password=saga \
     clients.events-base-url=http://localhost:8081 \
     clients.stands-base-url=http://localhost:8082 \
-    spring.kafka.bootstrap-servers=localhost:9092
+    kafka.bootstrap.servers=localhost:9092
 
 # --- stands-service (Quarkus 3.40 LTS) ---
 vault kv put secret/stands-service \

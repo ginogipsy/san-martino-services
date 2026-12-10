@@ -175,7 +175,7 @@ log "Fase 2: Keycloak"
 kc apply -k "$OVERLAY" -l 'app.kubernetes.io/component!=backend' >/dev/null
 kc -n "$NS" rollout status deployment/keycloak --timeout=600s
 
-log "Fase 3: servizi Spring Boot"
+log "Fase 3: microservizi Quarkus 3.40 LTS & API Gateway"
 kc apply -k "$OVERLAY" >/dev/null
 # ${a[@]+"${a[@]}"}: con set -u, l'array vuoto è un errore su bash 3.2 (macOS).
 for dep in ${CHANGED[@]+"${CHANGED[@]}"}; do
@@ -210,14 +210,15 @@ check() { # descrizione atteso url [opzioni di curl]
 check "API dalla :8080 (Android)      GET /v1/events" 200 http://127.0.0.1:8080/v1/events
 check "pannello da sanmartino.local   GET /"          200 http://127.0.0.1/ -H 'Host: sanmartino.local'
 check "Grafana da grafana.sanmartino.local"           200 http://127.0.0.1/api/health -H 'Host: grafana.sanmartino.local'
-# L'Actuator non è instradato: /actuator/** cade nella regola `/` e risponde
-# l'nginx del pannello (fallback SPA, 200 e HTML). Conta che NON sia il JSON
-# di un servizio Spring.
-if curl -s --max-time 10 http://127.0.0.1/actuator/health | grep -q '"status"'; then
-    info "FAIL /actuator/health raggiungibile dall'Ingress"; FAILED=1
-else
-    info "OK   /actuator/health non esposto dall'Ingress"
-fi
+# Probe interne (/q/health Quarkus e /actuator/health Gateway) non sono instradate:
+# cadono nella regola `/` dell'nginx del pannello (fallback SPA HTML, mai JSON di health).
+for probe_path in /q/health /actuator/health; do
+    if curl -s --max-time 10 "http://127.0.0.1${probe_path}" | grep -q '"status"'; then
+        info "FAIL ${probe_path} raggiungibile dall'Ingress"; FAILED=1
+    else
+        info "OK   ${probe_path} non esposto dall'Ingress"
+    fi
+done
 
 hosts_line="127.0.0.1 sanmartino.local grafana.sanmartino.local"
 log "Pronto"

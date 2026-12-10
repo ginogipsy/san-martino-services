@@ -1,13 +1,16 @@
 package com.ginogipsy.sanmartino.saga.domain;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.UUID;
 
-@Repository
-public interface SagaRepository extends JpaRepository<SagaInstanceEntity, UUID> {
+@ApplicationScoped
+public class SagaRepository implements PanacheRepositoryBase<SagaInstanceEntity, UUID> {
 
-    List<SagaInstanceEntity> findAllByOrderByStartedAtDesc();
+    public List<SagaInstanceEntity> findAllOrderedByStartedAtDesc() {
+        return listAll(Sort.by("startedAt", Sort.Direction.Descending));
+    }
 }

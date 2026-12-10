@@ -66,10 +66,19 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       `LockModeType.PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE` acquisito *prima* del caricamento L1 di
       `StandEntity`/`MenuItemEntity`) + upsert atomico `INSERT ... ON CONFLICT DO NOTHING` (`20/20` test verdi incluso
       stress test a 12 Virtual Thread, `0` issue PMD/SpotBugs, `-50%` RAM K8s).
-- [ ] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):** *(Prossimo Step)*
-    - MicroProfile `@RegisterRestClient`, **SmallRye Fault Tolerance** (`@Timeout`, `@Retry`, `@CircuitBreaker`,
-      `@Fallback`), *Transactional Outbox Pattern* e ottimizzazione `Dockerfile` (`fast-jar` Quarkus) + probe K8s
-      `/q/health/live` e `/q/health/ready`.
+- [x] **Step 7 — Saghe Distribuite, Resilienza & Cloud Tuning (`saga-orchestrator` + Container/K8s):**
+    - Migrato `saga-orchestrator` a **Quarkus 3.40.1.2 LTS** (`SagasResource` `jaxrs-spec` + `@RunOnVirtualThread` +
+      RFC 7807, `@Auditable` `SAGA:CREATE_EVENT_WITH_STANDS`); eliminati tre anti-pattern distribuiti del legacy:
+      **(1) Pool Exhaustion** — spezzata la macro-transazione `@Transactional` che tratteneva connessioni JDBC durante
+      chiamate HTTP remote in checkpoint atomici brevi (`SagaPersistenceService`, `created_event_id` persistito subito);
+      **(2) Dual-Write DB/Kafka** — sostituito `afterCommit() -> kafka.send()` con **Transactional Outbox Pattern**
+      (`V2__saga_outbox_events.sql` JSONB + partial index `WHERE status = 'PENDING'`, relay multi-replica
+      `FOR UPDATE SKIP LOCKED` + `@Scheduled` + flush best-effort immediato); **(3) Resilienza HTTP** — client
+      dichiarativi `@RegisterRestClient` (`EventsRestClient`, `StandsRestClient`) protetti da **SmallRye Fault
+      Tolerance** (`@Timeout`, `@CircuitBreaker` con `skipOn = ClientErrorException`, `@Retry` solo su `GET`/`DELETE`
+      idempotenti e compensazione `404` idempotente). Finalizzato il Cloud/Container tuning (`6/6` microservizi di
+      dominio su Quarkus `-50%` RAM K8s, `docker-compose.yml` `--profile apps`, Prometheus `/q/metrics` e smoke-check
+      Ingress `/q/health` in `scripts/k8s-dev-up.sh`).
 
 ---
 
