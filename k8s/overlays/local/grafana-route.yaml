@@ -1,0 +1,20 @@
+# Grafana su host dedicato `grafana.sanmartino.local` tramite HTTPRoute v1.
+# Avendo `hostnames` esplicito, la specifica Gateway API v1 le assegna sempre
+# precedenza sulle HTTPRoute senza `hostnames` (`sanmartino-api` / `sanmartino-panel`).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+spec:
+  parentRefs:
+    - name: sanmartino
+  hostnames:
+    - grafana.sanmartino.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: grafana
+          port: 3000

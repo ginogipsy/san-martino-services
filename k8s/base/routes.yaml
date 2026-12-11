@@ -1,0 +1,121 @@
+# ---------------------------------------------------------------------------
+# Rotte applicative CNCF Kubernetes Gateway API (`HTTPRoute` v1).
+#
+# Vantaggi rispetto al vecchio `Ingress v1` + `Spring Cloud Gateway`:
+#   1. Zero doppio proxy JVM: Traefik instrada direttamente ai Service Quarkus.
+#   2. Timeout differenziati nativi per rotta (`5s` per CRUD/Auth/Audit, `20s`
+#      per `/v1/sagas` multi-step con eventuale compensazione).
+#   3. Filtro standard `URLRewrite` all'edge per gli alias legacy (`/api/auth`
+#      -> `/v1/auth` e `/api/config/public` -> `/v1/stands/public-config`).
+#   4. Probe interne `/q/*` non instradate: non raggiungibili dall'esterno.
+#
+# In locale nessun `hostnames` è fissato sulla rotta base così risponde sia a
+# `sanmartino.local` sia a `localhost:8080` / `127.0.0.1:8080` (Android/ESP32);
+# l'overlay `cloud` inietta `PUBLIC_HOST` tramite Kustomize `replacements`.
+# ---------------------------------------------------------------------------
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sanmartino-api
+spec:
+  parentRefs:
+    - name: sanmartino
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/events
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: events-service
+          port: 8081
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/stands
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: stands-service
+          port: 8082
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/sagas
+      # Una saga esegue più step remoti sincroni + eventuale compensazione:
+      # timeout esteso a 20s per non chiudere la connessione su saghe in corso.
+      timeouts:
+        request: 20s
+      backendRefs:
+        - name: saga-orchestrator
+          port: 8083
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/auth
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: auth-service
+          port: 8085
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/audit-logs
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: audit-service
+          port: 8086
+    # Alias retrocompatibile pre-v2.2 -> riscritto all'edge su `/v1/auth`.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/auth
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /v1/auth
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: auth-service
+          port: 8085
+    # Alias retrocompatibile Web Panel -> riscritto su `/v1/stands/public-config`.
+    - matches:
+        - path:
+            type: Exact
+            value: /api/config/public
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /v1/stands/public-config
+      timeouts:
+        request: 5s
+      backendRefs:
+        - name: stands-service
+          port: 8082
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sanmartino-panel
+spec:
+  parentRefs:
+    - name: sanmartino
+  rules:
+    # Tutto il resto va alla SPA Angular (NGINX unprivileged con fallback index.html).
+    # Per specifica Gateway API v1 i match PathPrefix più lunghi ed Exact di
+    # `sanmartino-api` hanno sempre precedenza deterministica su `/`.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: user-panel
+          port: 8080

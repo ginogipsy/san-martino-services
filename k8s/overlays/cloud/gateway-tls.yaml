@@ -1,0 +1,43 @@
+# Terminazione TLS sul Gateway CNCF Kubernetes Gateway API (`gateway.networking.k8s.io/v1`):
+# cert-manager (`config.gatewayAPI.enabled=true`) rileva `cert-manager.io/cluster-issuer`
+# e i listener HTTPS (`tls.mode: Terminate`) sulla porta entryPoint `:8443` di Traefik v3
+# (rimappata su `:443` dal Service LoadBalancer), emettendo automaticamente i Secret
+# `sanmartino-tls` e `grafana-tls`. Host ed emittente vengono iniettati da `cloud-settings`.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: sanmartino
+  annotations:
+    cert-manager.io/cluster-issuer: set-by-replacement
+spec:
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: websecure
+      hostname: set-by-replacement
+      protocol: HTTPS
+      port: 8443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: sanmartino-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: grafana-https
+      hostname: set-by-replacement
+      protocol: HTTPS
+      port: 8443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-tls
+      allowedRoutes:
+        namespaces:
+          from: Same

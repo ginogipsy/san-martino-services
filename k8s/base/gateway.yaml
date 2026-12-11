@@ -1,0 +1,24 @@
+# ---------------------------------------------------------------------------
+# Entrypoint Edge CNCF Kubernetes Gateway API (`gateway.networking.k8s.io/v1`).
+# Sostituisce completamente sia il vecchio `Ingress v1` sia il pod JVM
+# `Spring Cloud Gateway`, eliminando un intero salto HTTP e 256-512 MiB di RAM.
+#
+# La porta `8000` del listener `web` corrisponde all'entryPoint non-root
+# (`uid: 65532`, PSA `restricted`) di Traefik v3, rimappato sulla porta `80`
+# dal Service Kubernetes (sia in Kind locale sia sull'Helm chart cloud).
+# In cloud `overlays/cloud/gateway-tls.yaml` aggiunge i listener HTTPS `:8443`
+# con terminazione TLS gestita automaticamente da cert-manager.
+# ---------------------------------------------------------------------------
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: sanmartino
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        namespaces:
+          from: Same

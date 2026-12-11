@@ -1,0 +1,19 @@
+# Grafana su host dedicato in HTTPS tramite HTTPRoute v1.
+# `GRAFANA_HOST` viene iniettato da `cloud-settings` (replacements in kustomization.yaml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+spec:
+  parentRefs:
+    - name: sanmartino
+  hostnames:
+    - set-by-replacement
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: grafana
+          port: 3000

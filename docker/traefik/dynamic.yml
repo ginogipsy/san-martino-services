@@ -1,0 +1,104 @@
+# ---------------------------------------------------------------------------
+# Traefik v3.7 — Edge Reverse Proxy per Docker Compose locale (:8080).
+# Speculare alle HTTPRoute CNCF Kubernetes Gateway API v1 di `k8s/base/routes.yaml`:
+#   - Parità Dev/Prod sulla porta :8080 per Angular (:4200), Android App ed ESP32.
+#   - Funziona sia con i microservizi avviati sull'host (`./mvnw quarkus:dev`)
+#     sia con `docker compose --profile apps up -d` (porte 8081..8086 mappate).
+#   - CORS per `http://localhost:4200` e URLRewrite per `/api/auth` e `/api/config/public`.
+# ---------------------------------------------------------------------------
+http:
+  middlewares:
+    local-cors:
+      headers:
+        accessControlAllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        accessControlAllowOriginList:
+          - http://localhost:4200
+        accessControlAllowHeaders:
+          - "*"
+        accessControlExposeHeaders:
+          - Authorization
+          - Link
+          - X-Total-Count
+          - X-Correlation-Id
+        accessControlAllowCredentials: true
+        accessControlMaxAge: 3600
+
+    rewrite-legacy-auth:
+      replacePathRegex:
+        regex: "^/api/auth(.*)$"
+        replacement: "/v1/auth$${1}"
+
+    rewrite-public-config:
+      replacePath:
+        path: "/v1/stands/public-config"
+
+  routers:
+    events-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/v1/events`)"
+      middlewares: [ local-cors ]
+      service: events-service
+
+    stands-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/v1/stands`)"
+      middlewares: [ local-cors ]
+      service: stands-service
+
+    sagas-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/v1/sagas`)"
+      middlewares: [ local-cors ]
+      service: saga-orchestrator
+
+    auth-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/v1/auth`)"
+      middlewares: [ local-cors ]
+      service: auth-service
+
+    audit-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/v1/audit-logs`)"
+      middlewares: [ local-cors ]
+      service: audit-service
+
+    legacy-auth-api:
+      entryPoints: [ web ]
+      rule: "PathPrefix(`/api/auth`)"
+      middlewares: [ local-cors, rewrite-legacy-auth ]
+      service: auth-service
+
+    legacy-public-config:
+      entryPoints: [ web ]
+      rule: "Path(`/api/config/public`)"
+      middlewares: [ local-cors, rewrite-public-config ]
+      service: stands-service
+
+  services:
+    events-service:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8081"
+    stands-service:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8082"
+    saga-orchestrator:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8083"
+    auth-service:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8085"
+    audit-service:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8086"
