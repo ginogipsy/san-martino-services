@@ -470,9 +470,10 @@ class StandsResourceIntegrationTest {
     }
 
     @Test
-    void healthAndPrometheusEndpoints_areUp() {
+    void healthPrometheusAndPublicConfigEndpoints_areUp() {
         given().when().get("/q/health/live").then().statusCode(200).body("status", equalTo("UP"));
         given().when().get("/q/health/ready").then().statusCode(200).body("status", equalTo("UP"));
         given().when().get("/q/metrics").then().statusCode(200).body(containsString("stands-service"));
+        given().when().get("/v1/stands/public-config").then().statusCode(200).body("googleMapsApiKey", notNullValue());
     }
 }

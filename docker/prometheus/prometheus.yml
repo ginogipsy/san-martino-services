@@ -1,12 +1,8 @@
-# Prometheus — configurazione per lo sviluppo locale.
+# Prometheus — configurazione per lo sviluppo locale (6 microservizi Quarkus 3.40 LTS + Traefik Edge Proxy).
 #
-# I sei servizi Spring girano di norma SULL'HOST (IntelliJ o `mvnw spring-boot:run`):
-# lo dicono i secret di Vault, che puntano a `localhost:5433` e simili. Per questo i
-# target sono `host.docker.internal`, mappato a `host-gateway` nel docker-compose.yml
-# (nativo su Docker Desktop, esplicito su Linux).
-#
-# Se invece avvii i servizi come container (`docker compose up events-service ...`),
-# sostituisci l'host con il nome del servizio Compose: vedi il blocco commentato in fondo.
+# I 6 microservizi Quarkus girano sull'host (`./mvnw -pl <service> quarkus:dev`) oppure in
+# container (`docker compose --profile apps up -d`) pubblicando le porte 8081..8086.
+# Traefik v3.7 espone le metriche edge sull'entryPoint interno `traefik:8090/metrics`.
 
 global:
   scrape_interval: 15s
@@ -17,11 +13,10 @@ global:
 
 scrape_configs:
 
-  # --- Servizi San Martino: un job per servizio, così la label `job` è il nome del servizio ---
-  - job_name: gateway
-    metrics_path: /actuator/prometheus
+  - job_name: traefik-gateway
+    metrics_path: /metrics
     static_configs:
-      - targets: ['host.docker.internal:8080']
+      - targets: [ 'traefik:8090' ]
 
   - job_name: events-service
     metrics_path: /q/metrics
@@ -53,7 +48,7 @@ scrape_configs:
     static_configs:
       - targets: ['host.docker.internal:8086']
 
-  # --- Stack di osservabilità stesso ---
+  # --- Stack di osservabilità ---
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']
@@ -65,18 +60,3 @@ scrape_configs:
   - job_name: promtail
     static_configs:
       - targets: ['promtail:9080']
-
-# --- Variante con i servizi in container ---------------------------------
-# Sostituisce i sette job sopra quando i servizi girano dentro Compose:
-#
-#   - job_name: san-martino-containers
-#     metrics_path: /actuator/prometheus
-#     static_configs:
-#       - targets:
-#           - 'gateway:8080'
-#           - 'events-service:8081'
-#           - 'stands-service:8082'
-#           - 'saga-orchestrator:8083'
-#           - 'notifications-service:8084'
-#           - 'auth-service:8085'
-#           - 'audit-service:8086'

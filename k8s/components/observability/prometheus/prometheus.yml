@@ -2,10 +2,10 @@
 #
 # Al posto dei sei target statici su host.docker.internal: service discovery dei
 # pod del proprio namespace, filtrati per annotazione. Il contratto lo scrive
-# k8s/base/spring-boot-defaults.yaml:
+# k8s/base/quarkus-defaults.yaml:
 #
 #   prometheus.io/scrape: "true"
-#   prometheus.io/path:   /actuator/prometheus
+#   prometheus.io/path:   /q/metrics
 #   prometheus.io/port:   <porta del servizio>
 #
 # Un pod nuovo con quelle annotazioni viene raccolto da solo, senza toccare

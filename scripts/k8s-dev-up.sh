@@ -37,7 +37,8 @@ KIND="${KIND:-kind}"
 TAG=dev
 BACKEND_IMAGE=ghcr.io/ginogipsy/sanmartino
 PANEL_IMAGE=ghcr.io/ginogipsy/san-martino-user-panel
-SERVICES=(gateway auth-service events-service stands-service saga-orchestrator notifications-service audit-service)
+SERVICES=(auth-service events-service stands-service saga-orchestrator notifications-service audit-service)
+GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.2.1}"
 # Avvio a fasi. Partendo tutti insieme, chi dipende da un altro pod (i servizi
 # da Vault e dai database, Keycloak dal suo Postgres) esce finché quello non
 # risponde, e il backoff di Kubernetes (10 s, 20 s, 40 s…) allunga l'avvio di
@@ -154,15 +155,21 @@ load() { # immagine deployment
 for svc in "${SERVICES[@]}"; do load "$BACKEND_IMAGE/$svc:$TAG" "$svc"; done
 load "$PANEL_IMAGE:$TAG" user-panel
 
-# --- 4. Controller Ingress ---------------------------------------------------
-log "Traefik"
+# --- 4. CRD Kubernetes Gateway API & Traefik v3 ------------------------------
+log "CRD Kubernetes Gateway API ($GATEWAY_API_VERSION) & Traefik v3"
+kc apply -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml" >/dev/null
+kc wait --for=condition=Established \
+    crd/gatewayclasses.gateway.networking.k8s.io \
+    crd/gateways.gateway.networking.k8s.io \
+    crd/httproutes.gateway.networking.k8s.io \
+    --timeout=60s >/dev/null
 kc apply -k "$REPO/k8s/kind/traefik" >/dev/null
 kc -n traefik rollout status deployment/traefik --timeout=180s
 
 # --- 5. Manifest, in tre fasi ------------------------------------------------
 # I selettori filtrano gli oggetti dell'overlay per label. `notin` e `!=`
 # includono anche gli oggetti che la label non ce l'hanno (Namespace,
-# ConfigMap, Secret, Service…), che quindi arrivano già alla prima fase.
+# ConfigMap, Secret, Service, Gateway, HTTPRoute…), che arrivano già alla prima fase.
 EXISTING="$(kc -n "$NS" get deployments -o name 2>/dev/null || true)"
 
 log "Fase 1: database, Kafka, Vault"
@@ -175,7 +182,7 @@ log "Fase 2: Keycloak"
 kc apply -k "$OVERLAY" -l 'app.kubernetes.io/component!=backend' >/dev/null
 kc -n "$NS" rollout status deployment/keycloak --timeout=600s
 
-log "Fase 3: microservizi Quarkus 3.40 LTS & API Gateway"
+log "Fase 3: microservizi Quarkus 3.40 LTS & HTTPRoutes"
 kc apply -k "$OVERLAY" >/dev/null
 # ${a[@]+"${a[@]}"}: con set -u, l'array vuoto è un errore su bash 3.2 (macOS).
 for dep in ${CHANGED[@]+"${CHANGED[@]}"}; do
@@ -192,7 +199,7 @@ for r in statefulset/prometheus statefulset/loki statefulset/grafana deployment/
 done
 
 # --- 6. Verifica e riepilogo -------------------------------------------------
-log "Verifica dall'host"
+log "Verifica dall'host (Kubernetes Gateway API v1)"
 FAILED=0
 check() { # descrizione atteso url [opzioni di curl]
     local what=$1 want=$2 url=$3 code retries=5 delay=2; shift 3
@@ -207,18 +214,17 @@ check() { # descrizione atteso url [opzioni di curl]
     done
     info "FAIL $what → $code (atteso $want)"; FAILED=1
 }
-check "API dalla :8080 (Android)      GET /v1/events" 200 http://127.0.0.1:8080/v1/events
-check "pannello da sanmartino.local   GET /"          200 http://127.0.0.1/ -H 'Host: sanmartino.local'
-check "Grafana da grafana.sanmartino.local"           200 http://127.0.0.1/api/health -H 'Host: grafana.sanmartino.local'
-# Probe interne (/q/health Quarkus e /actuator/health Gateway) non sono instradate:
+check "API dalla :8080 (Android)      GET /v1/events"         200 http://127.0.0.1:8080/v1/events
+check "URLRewrite config pubblica     GET /api/config/public" 200 http://127.0.0.1:8080/api/config/public
+check "pannello da sanmartino.local   GET /"                  200 http://127.0.0.1/ -H 'Host: sanmartino.local'
+check "Grafana da grafana.sanmartino.local"                   200 http://127.0.0.1/api/health -H 'Host: grafana.sanmartino.local'
+# Le probe interne Quarkus (/q/health) non sono instradate dalle HTTPRoute:
 # cadono nella regola `/` dell'nginx del pannello (fallback SPA HTML, mai JSON di health).
-for probe_path in /q/health /actuator/health; do
-    if curl -s --max-time 10 "http://127.0.0.1${probe_path}" | grep -q '"status"'; then
-        info "FAIL ${probe_path} raggiungibile dall'Ingress"; FAILED=1
-    else
-        info "OK   ${probe_path} non esposto dall'Ingress"
-    fi
-done
+if curl -s --max-time 10 "http://127.0.0.1/q/health" | grep -q '"status"'; then
+    info "FAIL /q/health raggiungibile dal Gateway esterno"; FAILED=1
+else
+    info "OK   /q/health non esposto dal Gateway esterno"
+fi
 
 hosts_line="127.0.0.1 sanmartino.local grafana.sanmartino.local"
 log "Pronto"

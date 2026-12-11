@@ -1,12 +1,7 @@
-# Emittenti ACME di Let's Encrypt, con challenge HTTP-01 servita da Traefik.
+# Emittenti ACME di Let's Encrypt con solver nativo CNCF Kubernetes Gateway API
+# (`gatewayHTTPRoute`), servito dal Gateway `sanmartino` su Traefik v3.
 #
-# Due emittenti: STAGING per la prima prova (certificati non riconosciuti dai
-# browser, ma limiti di frequenza larghi: un errore di DNS non brucia la quota
-# di produzione) e PROD. Quale usare lo decide CLUSTER_ISSUER in
-# ../kustomization.yaml.
-#
-# DA CAMBIARE: `email`, l'indirizzo a cui Let's Encrypt manda gli avvisi di
-# scadenza e i problemi dell'account.
+# DA CAMBIARE: `email`, l'indirizzo per gli avvisi di scadenza Let's Encrypt.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -19,8 +14,11 @@ spec:
       name: letsencrypt-staging-account
     solvers:
       - http01:
-          ingress:
-            ingressClassName: traefik
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: sanmartino
+                namespace: sanmartino
+                kind: Gateway
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -34,5 +32,8 @@ spec:
       name: letsencrypt-prod-account
     solvers:
       - http01:
-          ingress:
-            ingressClassName: traefik
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: sanmartino
+                namespace: sanmartino
+                kind: Gateway

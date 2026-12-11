@@ -12,10 +12,12 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Logged
@@ -27,12 +29,26 @@ public class StandsResource implements StandsApi {
     private final StandService service;
     private final StandKeypadService keypadService;
     private final StandMapper mapper;
+    private final String googleMapsApiKey;
 
     @Inject
-    public StandsResource(StandService service, StandKeypadService keypadService, StandMapper mapper) {
+    public StandsResource(
+            StandService service,
+            StandKeypadService keypadService,
+            StandMapper mapper,
+            @ConfigProperty(name = "GOOGLE_MAPS_API_KEY") Optional<String> googleMapsApiKey
+    ) {
         this.service = service;
         this.keypadService = keypadService;
         this.mapper = mapper;
+        this.googleMapsApiKey = googleMapsApiKey.map(String::trim).orElse("");
+    }
+
+    @Override
+    public Response getStandsPublicConfig() {
+        PublicConfigResponse response = new PublicConfigResponse();
+        response.setGoogleMapsApiKey(googleMapsApiKey);
+        return Response.ok(response).build();
     }
 
     @Override

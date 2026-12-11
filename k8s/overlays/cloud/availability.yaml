@@ -1,30 +1,10 @@
 # ---------------------------------------------------------------------------
-# Disponibilità in cloud.
+# Disponibilità in cloud (6 microservizi Quarkus 3.40 LTS + Web Panel Angular).
 #
-# PodDisruptionBudget: durante la manutenzione di un nodo (drain, upgrade del
-# cluster) almeno una replica di ogni servizio resta in piedi.
-#
-# HorizontalPodAutoscaler sui tre servizi del percorso di lettura più caldo
-# (gateway, eventi, cantine), sulla CPU rispetto alla richiesta. Richiede il
-# metrics-server, presente di default su GKE e DigitalOcean, da installare su
-# EKS. Per questi tre il numero di repliche lo decide l'HPA: kustomization.yaml
-# toglie `replicas` dal loro Deployment, altrimenti ogni apply lo
-# riporterebbe a 2 in conflitto con l'HPA.
-#
-# La finestra di scale-up evita la cascata all'avvio: una JVM che parte usa
-# molta CPU per qualche secondo, e senza stabilizzazione l'HPA leggerebbe
-# quel picco come carico e aggiungerebbe repliche che a loro volta partono.
+# PodDisruptionBudget: durante drain/upgrade di un nodo almeno 1 replica resta UP.
+# HorizontalPodAutoscaler: sui servizi del percorso di lettura più caldo
+# (`events-service` e `stands-service`, oltre a Traefik scalato nel proprio namespace).
 # ---------------------------------------------------------------------------
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: gateway
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: gateway
----
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -94,30 +74,6 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: user-panel
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: gateway
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: gateway
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
-  behavior:
-    scaleUp:
-      stabilizationWindowSeconds: 120
-    scaleDown:
-      stabilizationWindowSeconds: 300
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

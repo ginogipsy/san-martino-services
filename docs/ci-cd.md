@@ -36,20 +36,15 @@ feature/*  ──PR──►  develop  ──►  release/*  ──PR──►  
 
 `feature/*` non è nei trigger `push`: è già coperto dall'evento `pull_request` verso `develop`. Averlo in entrambi consumerebbe due run per lo stesso commit.
 
-## Job 1 — Build & Test
+## Job 1 — Build & Test (100% Quarkus Autonomo, Zero Vault in CI)
 
 Reactor completo su **JDK 25 LTS** (`temurin`), `./mvnw clean verify`.
 
-**Vault è un requisito hard dei test.** Ogni `application.yaml` dichiara `spring.config.import: vault://` *non opzionale*, e i datasource usano placeholder (`${EVENTS_DB_URL}`, …) risolti dai secret KV. Il job riusa i servizi `vault` e `vault-init` del `docker-compose.yml` del repo — unica fonte di verità, zero duplicazione:
+Poiché tutti e **6 i microservizi** girano su **Quarkus 3.40.1.2 LTS**, i test `@QuarkusTest` sono **100% autonomi**:
 
-```bash
-docker compose up -d vault vault-init
-code="$(docker wait san-martino-vault-init)"   # exit code reale del seeding
-```
-
-`docker wait` sul `container_name` è preferito a `--exit-code-from`, che con `--abort-on-container-exit` spegnerebbe anche Vault.
-
-I database **non** vengono avviati: li fornisce Testcontainers. `@ServiceConnection` produce un bean `JdbcConnectionDetails` che ha precedenza sulle property `spring.datasource.*` provenienti da Vault, quindi i test puntano sempre al container effimero.
+- **Nessun container Vault richiesto in CI:** nel profilo `%test` `quarkus-vault` è disabilitato.
+- **Quarkus Dev Services & `KafkaCompanion`:** PostgreSQL (`postgres:17-alpine`) e Apache Kafka vengono provisionati
+  automaticamente su porte effimere da Testcontainers ed eseguono tutte le migrazioni Flyway reali prima della suite.
 
 ### Cache Maven nel monorepo
 
@@ -62,32 +57,34 @@ Tre scelte deliberate:
 
 - **`actions/cache` esplicita** invece di `cache: maven` di `setup-java`, per controllare la chiave.
 - **`hashFiles` su tutti i pom**: reactor unico → cache unica. Un cambio di dipendenza in un solo modulo invalida correttamente la cache condivisa; `restore-keys` recupera comunque la quasi totalità degli artifact.
-- **`actions/cache/restore` (read-only) nei job matrice**: sette job paralleli che scrivono la stessa chiave si
+- **`actions/cache/restore` (read-only) nei job matrice**: sei job paralleli che scrivono la stessa chiave si
   sovrascriverebbero a vicenda. La cache la popola **solo** `build-test`.
 
 Uno step finale rimuove `~/.m2/repository/com/ginogipsy` prima del salvataggio: impedisce che un artifact del progetto in cache mascheri una rottura reale in una run futura.
 
-## Job 2 — Immagini OCI
+## Job 2 — Immagini OCI (Quarkus `fast-jar` a 4 layer)
 
-Matrice di **7 servizi** (`events-service`, `stands-service`, `auth-service`, `gateway`, `saga-orchestrator`,
-`notifications-service`, `audit-service`), `fail-fast: false`. Un solo `Dockerfile`, nella radice, per tutti e sette:
+Matrice dei **6 microservizi Quarkus** (`events-service`, `stands-service`, `auth-service`, `saga-orchestrator`,
+`notifications-service`, `audit-service`), `fail-fast: false`. Un solo `Dockerfile`, nella radice, per tutti e sei:
 
 ```bash
 docker build --build-arg SERVICE=<service> --build-arg REVISION=<versione> -t ghcr.io/ginogipsy/sanmartino/<service>:<versione> .
 ```
 
-Il context è la radice del repo perché Maven ha bisogno del parent pom e di `common-observability`. Dentro:
+Il context è la radice del repo perché Maven ha bisogno del parent pom e di `common-observability-quarkus`. Dentro:
 
-| Stage | Immagine | Cosa fa |
-|---|---|---|
-| `build` | `eclipse-temurin:25-jdk` | `./mvnw -pl :<service> -am -DskipTests package`, `~/.m2` in una cache mount di BuildKit; poi `jarmode=tools extract --layers` |
-| runtime | `eclipse-temurin:25-jre` | i quattro layer del jar (dipendenze → loader → snapshot → applicazione), utente `10001` non root, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` |
+| Stage   | Immagine                 | Cosa fa                                                                                                                                                                                                       |
+|---------|--------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `build` | `eclipse-temurin:25-jdk` | `./mvnw -pl :<service> -am -DskipTests package`, `~/.m2` in una cache mount di BuildKit; estrae `target/quarkus-app/`                                                                                         |
+| runtime | `eclipse-temurin:25-jre` | i 4 layer del `fast-jar` Quarkus (`lib/` → `quarkus-run.jar` → `app/` → `quarkus/`), `java` diretto PID 1, utente `10001` non-root, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` |
 
-Il runner non ha bisogno di JDK né della cache `~/.m2`: Maven gira dentro lo stage di build. `.dockerignore` esclude `target/` — in locale contiene jar di versioni vecchie che il glob dello stage raccoglierebbe — oltre a `.git`, docs e qualunque file di credenziali.
+Il runner non ha bisogno di JDK né della cache `~/.m2`: Maven gira dentro lo stage di build. `.dockerignore` esclude
+`target/`, `.git`, `docs/` e qualunque file di credenziali.
 
-### Java 25 LTS e Dockerfile multi-stage
+### Java 25 LTS e Quarkus 3.40.1.2 LTS
 
-Con la migrazione al task #045, il monorepo è standardizzato su **Java 25 (LTS)** (`eclipse-temurin:25`). Questa scelta assicura supporto a lungo termine dai vendor (Temurin, Zulu), aggiornamenti di sicurezza regolari e massima stabilità con Spring Boot 4 e i builder container.
+Il monorepo è standardizzato su **Java 25 (LTS)** (`eclipse-temurin:25`) e **Quarkus 3.40.1.2 (LTS)**, assicurando
+supporto a lungo termine, Virtual Threads nativi e immagini OCI snelle con cold-start sub-secondo.
 
 ## Job Release
 
@@ -163,17 +160,18 @@ completi (`pmd.html`, `spotbugsXml.xml`, `spotbugsSarif.json`) vengono caricati 
 ## Riprodurre la CI in locale
 
 ```bash
-docker compose up -d vault vault-init      # secret KV richiesti dai test
-./mvnw clean verify                        # build + test completi
+./mvnw clean verify pmd:check spotbugs:check    # build + test autonomi (Dev Services) + analisi statica
 docker build --build-arg SERVICE=events-service -t sanmartino/events-service:dev .
 ```
 
-## Kubernetes & Kustomize
+## Kubernetes & Kustomize (CNCF Gateway API v1)
 
-L'infrastruttura di orchestrazione risiede in `k8s/` ed è validata in CI tramite render Kustomize:
+L'infrastruttura di orchestrazione risiede in `k8s/` ed è validata in CI sui 5 target Kustomize:
 
 ```bash
-# Validazione statica dei manifest locali e cloud
+# Validazione statica dei manifest base, Traefik GatewayClass, Kind locale e Cloud
+kubectl kustomize k8s/base > /dev/null
+kubectl kustomize k8s/kind/traefik > /dev/null
 kubectl kustomize k8s/overlays/local > /dev/null
 kubectl kustomize k8s/overlays/cloud > /dev/null
 kubectl kustomize k8s/overlays/cloud/cluster > /dev/null

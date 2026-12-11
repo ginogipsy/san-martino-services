@@ -77,6 +77,23 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
+  /v1/stands/public-config:
+    get:
+      tags: [ stands ]
+      summary: Configurazione pubblica frontend per la mappa delle cantine (es. Google Maps JS API Key)
+      description: |
+        Espone le chiavi di configurazione client-side pubbliche lette da HashiCorp Vault (`secret/stands-service`).
+        Sostituisce in modo domain-oriented il vecchio `PublicConfigController` del gateway rimosso; l'alias legacy
+        `/api/config/public` viene riscritto verso questo endpoint da Traefik / Kubernetes Gateway API (`URLRewrite`).
+      operationId: getStandsPublicConfig
+      responses:
+        '200':
+          description: Configurazione pubblica per la mappa cantine
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicConfigResponse'
+
   /v1/stands/search:
     get:
       tags: [stands]
@@ -1715,6 +1732,15 @@ components:
           minimum: 1
           maximum: 20
           default: 1
+
+    PublicConfigResponse:
+      type: object
+      required:
+        - googleMapsApiKey
+      properties:
+        googleMapsApiKey:
+          type: string
+          description: Google Maps JavaScript API Key pubblica per il rendering della mappa cantine (stringa vuota se non configurata)
 
     Problem:
       type: object

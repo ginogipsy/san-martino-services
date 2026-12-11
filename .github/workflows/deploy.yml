@@ -65,7 +65,6 @@ on:
           - events-service
           - stands-service
           - auth-service
-          - gateway
           - saga-orchestrator
           - notifications-service
           - audit-service
@@ -148,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false       # un servizio rotto non deve nascondere gli altri
       matrix:
-        service: ${{ fromJSON(inputs.service == 'all' && '["events-service","stands-service","auth-service","gateway","saga-orchestrator","notifications-service","audit-service"]' || format('["{0}"]', inputs.service)) }}
+        service: ${{ fromJSON(inputs.service == 'all' && '["events-service","stands-service","auth-service","saga-orchestrator","notifications-service","audit-service"]' || format('["{0}"]', inputs.service)) }}
 
     steps:
       - name: Checkout

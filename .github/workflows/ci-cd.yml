@@ -144,28 +144,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-m2-
 
-      # ---------------------------------------------------------------------
-      # Vault è un requisito HARD dei test: application.yaml di ogni servizio
-      # dichiara `spring.config.import: vault://` (non opzionale) e i
-      # datasource usano placeholder (${EVENTS_DB_URL}, ...) che vengono
-      # risolti dai secret KV. Riusiamo i servizi `vault` + `vault-init` del
-      # docker-compose.yml del repo: unica fonte di verità, zero duplicazione.
-      # I database NON servono qui: li fornisce Testcontainers.
-      # ---------------------------------------------------------------------
-      - name: Start Vault + seed secrets (from docker-compose.yml)
-        run: |
-          set -euo pipefail
-          docker compose up -d vault vault-init
-          echo "::group::vault-init logs"
-          code="$(docker wait san-martino-vault-init)"
-          docker compose logs --no-color vault-init
-          echo "::endgroup::"
-          if [ "$code" != "0" ]; then
-            echo "::error::vault-init è terminato con exit code $code — i secret KV non sono stati popolati."
-            exit 1
-          fi
-          docker compose exec -T vault vault status -address=http://127.0.0.1:8200
-
       - name: Resolve coordinates (Smart Versioning + parent pom)
         id: pom
         env:
@@ -216,8 +194,6 @@ jobs:
               version="${maj}.$((min + 1)).0"
               echo "Smart Versioning: label 'minor' rilevata -> ${version}"
             elif git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
-              # Se il tag della versione del pom esiste già (es. bump precedente non tirato),
-              # avanza automaticamente alla prima patch libera.
               version="${maj}.${min}.$((pat + 1))"
               while git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; do
                 IFS=. read -r maj min pat <<< "$version"
@@ -232,33 +208,14 @@ jobs:
           echo "### 📦 \`$version\` (pom: \`$pom_version\`) — \`$prefix/<service>\`" >> "$GITHUB_STEP_SUMMARY"
 
       # ---------------------------------------------------------------------
-      # `verify` (non `install`): esegue surefire + failsafe senza sporcare
-      # ~/.m2 con gli artifact del reactor. Testcontainers funziona
-      # out-of-the-box su ubuntu-latest (Docker + Ryuk già disponibili),
-      # sia per PostgreSQL sia per Kafka.
+      # Monorepo 100% Quarkus 3.40 LTS: tutti i `@QuarkusTest` sono autonomi
+      # tramite Quarkus Dev Services (`postgres:17-alpine`) + `KafkaCompanion`
+      # senza richiedere alcun container Vault attivo in CI.
       # ---------------------------------------------------------------------
-      - name: Build & test (full reactor)
+      - name: Build, test & static analysis (full Quarkus reactor)
         run: ./mvnw -Drevision="${{ steps.pom.outputs.version }}" clean verify
         env:
-          # Riutilizza le immagini già in cache locale del runner quando possibile
           TESTCONTAINERS_REUSE_ENABLE: 'false'
-          # I placeholder di application.yaml normalmente arrivano da Vault;
-          # questi fallback evitano che un modulo non ancora "vaultizzato"
-          # blocchi la pipeline. @ServiceConnection di Testcontainers ha
-          # comunque precedenza sui valori di property.
-          EVENTS_DB_URL: jdbc:postgresql://localhost:5433/events
-          EVENTS_DB_USER: events
-          EVENTS_DB_PASSWORD: events
-          STANDS_DB_URL: jdbc:postgresql://localhost:5434/stands
-          STANDS_DB_USER: stands
-          STANDS_DB_PASSWORD: stands
-          SAGA_DB_URL: jdbc:postgresql://localhost:5435/saga
-          SAGA_DB_USER: saga
-          SAGA_DB_PASSWORD: saga
-          AUDIT_DB_URL: jdbc:postgresql://localhost:5438/audit
-          AUDIT_DB_USER: audit
-          AUDIT_DB_PASSWORD: audit
-          KAFKA_BOOTSTRAP: localhost:9092
 
       - name: Publish test report
         uses: mikepenz/action-junit-report@v5
@@ -280,18 +237,12 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Collect Vault/infra logs on failure
-        if: failure()
-        run: docker compose logs --no-color vault vault-init || true
-
-      # Evita che artifact del progetto finiti in ~/.m2 (se un giorno si passa
-      # a `install`) mascherino una rottura reale in una run successiva.
       - name: Prune reactor artifacts before cache save
         if: always()
         run: rm -rf ~/.m2/repository/com/ginogipsy
 
   # =========================================================================
-  # 2. VALIDATE-K8S — render Kustomize e validazione statica dei manifest
+  # 2. VALIDATE-K8S — render Kustomize e validazione statica Gateway API v1
   # =========================================================================
   validate-k8s:
     name: Validate Kubernetes Manifests
@@ -312,6 +263,11 @@ jobs:
             echo "password=dummy" > "k8s/overlays/local/secrets/${secret}.env"
           done
 
+      - name: Validate base & Traefik GatewayClass render
+        run: |
+          kubectl kustomize k8s/base > /dev/null
+          kubectl kustomize k8s/kind/traefik > /dev/null
+
       - name: Validate local overlay render
         run: kubectl kustomize k8s/overlays/local > /dev/null
 
@@ -322,9 +278,7 @@ jobs:
         run: kubectl kustomize k8s/overlays/cloud/cluster > /dev/null
 
   # =========================================================================
-  # 3. IMMAGINI OCI — verifica build Dockerfile su PR e branch di sviluppo.
-  #    Su push a `master` o tag `v*` viene saltato perché `deploy` ricostruisce
-  #    e pubblica già tutte e 7 le immagini (evitando 14 build Docker parallele).
+  # 3. IMMAGINI OCI — verifica build Dockerfile Quarkus fast-jar su PR/branch.
   # =========================================================================
   build-images:
     name: Image · ${{ matrix.service }}
@@ -335,16 +289,15 @@ jobs:
 
     permissions:
       contents: read
-      packages: write        # necessario per il push su GHCR con GITHUB_TOKEN
+      packages: write
 
     strategy:
-      fail-fast: false       # un servizio rotto non deve nascondere gli altri
+      fail-fast: false
       matrix:
         service:
           - events-service
           - stands-service
           - auth-service
-          - gateway
           - saga-orchestrator
           - notifications-service
           - audit-service

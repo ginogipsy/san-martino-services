@@ -5,7 +5,7 @@ di San Martino"** (`san-martino-services`, `san-martino-user-panel`, `sanmartino
 
 ---
 
-## 1. Porting Architetturale & Didattico Spring Boot 4 -> Quarkus 3.40 LTS (In Corso)
+## 1. Porting Architetturale & Didattico Spring Boot 4 -> Quarkus 3.40 LTS + CNCF Gateway API v1 (Completato 100%)
 
 Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUARKUS_MIGRATION_GUIDE.md).
 
@@ -54,8 +54,7 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       CDI `@Typed` + `@DefaultBean`, persistenza idempotente Panache PostgreSQL 17 JSONB + API-First `jaxrs-spec`
       `api/audit-api.yaml` protetta OIDC `ROLE_ADMIN` (`KeycloakRoleAugmentor` centralizzato in
       `common-observability-quarkus`), RFC 7807 e suite `@QuarkusTest` + `KafkaCompanion` (0 issue PMD/SpotBugs, -50%
-      RAM
-      K8s).
+      RAM K8s).
 - [x] **Step 6 — Core Domain Complesso (`stands-service` -> Quarkus 3.40.1.2 LTS):**
     - Migrato `stands-service` a **Quarkus 3.40.1.2 LTS** (API-First `jaxrs-spec` su 7 risorse REST con
       `@RunOnVirtualThread`, 9 repository `PanacheRepositoryBase` + proiezioni JPQL su Java 25 `record`, 5 cache
@@ -79,6 +78,22 @@ Guida architetturale e ADR di riferimento: [docs/QUARKUS_MIGRATION_GUIDE.md](QUA
       idempotenti e compensazione `404` idempotente). Finalizzato il Cloud/Container tuning (`6/6` microservizi di
       dominio su Quarkus `-50%` RAM K8s, `docker-compose.yml` `--profile apps`, Prometheus `/q/metrics` e smoke-check
       Ingress `/q/health` in `scripts/k8s-dev-up.sh`).
+- [x] **Step 8 — Dismissione `gateway` JVM, Monorepo 100% Quarkus 3.40.1.2 LTS Puro & CNCF Kubernetes Gateway API v1:**
+    - Ricollocato l'unico endpoint di dominio che viveva impropriamente nel gateway (`GET /api/config/public` ->
+      `GOOGLE_MAPS_API_KEY`) nel suo bounded context naturale `stands-service` come contratto API-First `GET
+      /v1/stands/public-config` in [api/stands-api.yaml](../api/stands-api.yaml), con riscrittura edge `URLRewrite`
+      `/api/config/public -> /v1/stands/public-config` (sanando anche un bug reale di K8s dove `/api/config/public` non
+      era mappato nell'Ingress e cadeva nel fallback HTML della SPA NGINX).
+    - Eliminati integralmente i moduli `gateway` e `common-observability` (Spring AOP), ogni dipendenza/plugin Spring
+      Boot e Spring Cloud dal `pom.xml` root (ora **100% Quarkus 3.40.1.2 LTS puro**) e semplificato il `Dockerfile`
+      multi-stage a puro Quarkus `fast-jar` a 4 layer (`java` diretto PID 1), risparmiando ulteriori `-256/512 MiB` RAM
+      per replica e `-1` network hop su ogni chiamata API.
+    - Migrato l'intero layer di routing Kubernetes (`k8s/`) dal legacy `Ingress v1` allo standard **CNCF Kubernetes
+      Gateway API v1 (`gateway.networking.k8s.io/v1`)** su `traefik:v3.7.18` non-root (PSA `restricted`):
+      `GatewayClass`, `Gateway` (`port: 8000` / `8443` + `cert-manager` `gatewayHTTPRoute`), `HTTPRoute` con timeout
+      differenziati (`5s` CRUD, `20s` `/v1/sagas`), filtri `URLRewrite` e tracing OTLP gRPC verso Tempo; introdotto
+      `traefik:v3.7.18` su `:8080` in `docker-compose.yml` (`docker/traefik/dynamic.yml`) per parità Dev/Prod e rimosso
+      l'avvio di Vault dai test CI in `.github/workflows/ci-cd.yml`.
 
 ---
 

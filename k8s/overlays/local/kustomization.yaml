@@ -1,21 +1,14 @@
 # ---------------------------------------------------------------------------
-# Overlay del cluster LOCALE (kind). Tutto San Martino, infrastruttura inclusa:
+# Overlay del cluster LOCALE (Kind): Quarkus 3.40 LTS + Kubernetes Gateway API v1.
 #
-#   scripts/k8s-dev-up.sh                   # cluster, immagini, segreti, apply
+#   scripts/k8s-dev-up.sh                   # cluster, CRD Gateway API, Traefik, segreti, immagini, apply
 #   kubectl apply -k k8s/overlays/local     # solo l'apply, a cluster già pronto
-#
-# L'apply a mano richiede i file in secrets/, che genera lo script (password
-# casuali, mai committate: la cartella è nel .gitignore).
 #
 # Raggiungibilità, con `127.0.0.1 sanmartino.local grafana.sanmartino.local`
 # in /etc/hosts:
-#   http://sanmartino.local            pannello + API (/v1, /api/auth)
-#   http://localhost:8080              la stessa cosa, per l'app Android
+#   http://sanmartino.local            pannello + API (/v1/*, /api/auth, /api/config/public)
+#   http://localhost:8080              la stessa cosa, per l'app Android / ESP32
 #   http://grafana.sanmartino.local    Grafana
-#
-# La regola dell'Ingress di base NON ha host di proposito: risponde a
-# sanmartino.local, a localhost e all'emulatore Android (Host: 127.0.0.1)
-# allo stesso modo. Una regola con host la escluderebbe.
 # ---------------------------------------------------------------------------
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -24,23 +17,16 @@ namespace: sanmartino
 
 resources:
   - ../../base
-  - grafana-ingress.yaml
+  - grafana-route.yaml
 
 components:
   - ../../components/infra-local
   - ../../components/keycloak
   - ../../components/vault-dev
-  # Auth KUBERNETES anche in locale, come in cloud: i servizi non ricevono il
-  # root token, e il percorso di autenticazione provato qui è quello di
-  # produzione. Togliendo questa riga si torna all'auth TOKEN.
   - ../../components/vault-k8s-auth
   - ../../components/observability
 
-# Tag `dev`: le immagini le costruisce lo script e le carica nel nodo kind,
-# nessun pull da registry. Un tag diverso da `latest` vale IfNotPresent.
 images:
-  - name: ghcr.io/ginogipsy/sanmartino/gateway
-    newTag: dev
   - name: ghcr.io/ginogipsy/sanmartino/auth-service
     newTag: dev
   - name: ghcr.io/ginogipsy/sanmartino/events-service
@@ -56,7 +42,6 @@ images:
   - name: ghcr.io/ginogipsy/san-martino-user-panel
     newTag: dev
 
-# Un file `chiave=valore` per Secret, generati da scripts/k8s-dev-up.sh.
 secretGenerator:
   - name: vault-token
     envs: [secrets/vault-token.env]

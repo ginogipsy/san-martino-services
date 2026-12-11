@@ -189,14 +189,6 @@ services:
             quarkus.datasource.username=events \
             quarkus.datasource.password=${EVENTS_DB_PASSWORD:-events}
 
-        vault kv put secret/gateway \
-            EVENTS_URI=http://localhost:8081 \
-            STANDS_URI=http://localhost:8082 \
-            SAGA_URI=http://localhost:8083 \
-            AUTH_URI=http://localhost:8085 \
-            AUDIT_URI=http://localhost:8086 \
-            GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
-
         vault kv put secret/notifications-service \
             kafka.bootstrap.servers=localhost:9092 \
             sanmartino.fcm.credentials-path=${FCM_CREDENTIALS_PATH:-/var/run/secrets/fcm/service-account.json}
@@ -214,7 +206,8 @@ services:
             quarkus.datasource.username=stands \
             quarkus.datasource.password=${STANDS_DB_PASSWORD:-stands} \
             quarkus.oidc.auth-server-url=http://localhost:9080/realms/san-martino \
-            kafka.bootstrap.servers=localhost:9092
+            kafka.bootstrap.servers=localhost:9092 \
+            GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
 
         vault kv put secret/audit-service \
             quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5438/audit \
@@ -231,6 +224,38 @@ services:
       vault:
         condition: service_healthy # vault-init parte solo quando Vault è healthy
     restart: "no" # Questo servizio deve essere eseguito solo una volta e poi terminare
+
+  # --- Edge Proxy unificato (:8080) — Parità Dev/Prod con Traefik v3.7 su Kubernetes Gateway API ---
+  traefik:
+    image: traefik:v3.7.18
+    container_name: san-martino-traefik
+    command:
+      - --entryPoints.web.address=:8080
+      - --entryPoints.metrics.address=:8090
+      - --ping=true
+      - --ping.entryPoint=metrics
+      - --metrics.prometheus=true
+      - --metrics.prometheus.entryPoint=metrics
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
+      - --tracing.otlp=true
+      - --tracing.otlp.grpc=true
+      - --tracing.otlp.grpc.endpoint=tempo:4317
+      - --tracing.otlp.grpc.insecure=true
+      - --tracing.serviceName=traefik-gateway
+      - --global.checkNewVersion=false
+      - --global.sendAnonymousUsage=false
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./docker/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: [ "CMD", "traefik", "healthcheck", "--ping", "--ping.entryPoint=metrics", "--entryPoints.metrics.address=:8090" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   audit-service:
     profiles: ["apps"]
@@ -306,40 +331,6 @@ services:
         condition: service_completed_successfully
       postgres-events:
         condition: service_healthy
-  gateway:
-    profiles: ["apps"]
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: gateway
-    ports:
-      - "8080:8080"
-    environment:
-      LOG_CONSOLE_FORMAT: ecs
-      LOGGING_FILE_NAME: ""
-      SPRING_CLOUD_VAULT_HOST: vault
-      SPRING_CLOUD_VAULT_PORT: "8200"
-      SPRING_CLOUD_VAULT_SCHEME: http
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
-      EVENTS_URI: http://events-service:8081
-      STANDS_URI: http://stands-service:8082
-      SAGA_URI: http://saga-orchestrator:8083
-      AUTH_URI: http://auth-service:8085
-      AUDIT_URI: http://audit-service:8086
-    depends_on:
-      vault-init:
-        condition: service_completed_successfully
-      events-service:
-        condition: service_started
-      stands-service:
-        condition: service_started
-      auth-service:
-        condition: service_started
-      saga-orchestrator:
-        condition: service_started
-      audit-service:
-        condition: service_started
   notifications-service:
     profiles: ["apps"]
     build:

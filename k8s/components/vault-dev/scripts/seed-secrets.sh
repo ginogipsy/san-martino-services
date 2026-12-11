@@ -4,9 +4,7 @@
 # docker-compose.yml, con gli indirizzi DNS del cluster al posto di localhost.
 #
 # Solo ciò che è segreto o cambia fra ambienti. Gli URL fra i servizi stanno
-# nella ConfigMap sanmartino-topology (k8s/base) e qui non si ripetono: per
-# questo non c'è un secret/gateway, che non ha niente da leggere. Un path
-# assente non blocca l'avvio (Spring Cloud Vault lo segnala a INFO, "Not found").
+# nella ConfigMap sanmartino-topology (k8s/base) e qui non si ripetono.
 #
 # Le password arrivano dall'ambiente, cioè dagli stessi Secret che usano i
 # Postgres: un solo valore, nessuna copia da tenere allineata.
@@ -36,7 +34,8 @@ vault kv put secret/stands-service \
     quarkus.datasource.username=stands \
     quarkus.datasource.password="$STANDS_DB_PASSWORD" \
     quarkus.oidc.auth-server-url=http://keycloak:8080/realms/san-martino \
-    kafka.bootstrap.servers=kafka:9092
+    kafka.bootstrap.servers=kafka:9092 \
+    GOOGLE_MAPS_API_KEY="${GOOGLE_MAPS_API_KEY:-}"
 
 vault kv put secret/saga-orchestrator \
     quarkus.datasource.jdbc.url=jdbc:postgresql://postgres-saga:5432/saga \
